@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import prisma from '../db/client'
-import { APPROVAL_CHAINS, FORM_LABEL_KEYS, FORM_ROUTES, slotsForRole, totalSlots } from './approvalChains'
+import { DEFAULT_APPROVAL_CHAINS, FORM_LABEL_KEYS, FORM_ROUTES, loadChains, slotsForRoleIn } from './approvalChains'
 
 /**
  * 待辦提醒的彙整邏輯。
@@ -178,8 +178,9 @@ async function retentionAlerts(): Promise<AlertItem[]> {
  * 簽核是循序的：只有前一關已完成、且下一關的角色包含本人時才算「輪到你」。
  */
 async function pendingSignatureAlerts(role: string): Promise<AlertItem[]> {
-  const formTypes = Object.keys(APPROVAL_CHAINS)
-  const mySlots = new Map(formTypes.map((t) => [t, new Set(slotsForRole(t, role))]))
+  const { chains } = await loadChains()
+  const formTypes = Object.keys(chains)
+  const mySlots = new Map(formTypes.map((t) => [t, new Set(slotsForRoleIn(chains[t], role))]))
 
   // 一次取出所有已簽紀錄，避免逐張表單查詢
   const signed = await prisma.formSignature.findMany({
@@ -202,7 +203,7 @@ async function pendingSignatureAlerts(role: string): Promise<AlertItem[]> {
     const slots = mySlots.get(formType)!
     if (slots.size === 0) continue
 
-    const total = totalSlots(formType)
+    const total = chains[formType].length
     const byId = progress.get(formType) ?? new Map<number, Set<number>>()
 
     // 尚未有任何簽核的表單也需納入（第 1 關就輪到本人時）
@@ -217,8 +218,11 @@ async function pendingSignatureAlerts(role: string): Promise<AlertItem[]> {
       while (done.has(nextSlot)) nextSlot++
       if (!slots.has(nextSlot)) continue
 
-      const slotName = APPROVAL_CHAINS[formType].find((s) => s.order === nextSlot)?.name ?? ''
-      const slotKey = `approvalSlot.${formType}.${nextSlot}`
+      const slotName = chains[formType].find((s) => s.order === nextSlot)?.name ?? ''
+      // 翻譯 key 只對應預設關卡名稱；管理員自訂過的名稱直接顯示，不套用翻譯
+      const isDefaultName = DEFAULT_APPROVAL_CHAINS[formType]?.find((s) => s.order === nextSlot)?.name === slotName
+      // 自訂名稱用一個不存在的 key，前端翻譯找不到時會改用 slotFallback（也就是自訂名稱）
+      const slotKey = isDefaultName ? `approvalSlot.${formType}.${nextSlot}` : `approvalSlot.custom.${formType}.${nextSlot}`
       const baseLink = FORM_ROUTES[formType] ?? '/'
       const link = formType === 'QcReport'
         ? `/materials?tab=1&batchId=${id}`

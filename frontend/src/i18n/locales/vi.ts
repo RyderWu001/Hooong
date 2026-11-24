@@ -119,6 +119,7 @@ export default {
     dropdowns: 'Quản lý tùy chọn',
     experimentTemplates: 'Mẫu thí nghiệm',
     permissions: 'Quản lý quyền',
+    approvalFlows: 'Thiết lập quy trình ký duyệt',
     labDailyLog: 'Nhật ký công việc hàng ngày phòng thí nghiệm',
     sampleSubmissions: 'Đơn liên hệ gửi mẫu',
     chemicalEvaluations: 'Bảng đánh giá hóa chất',

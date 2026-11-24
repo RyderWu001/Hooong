@@ -30,6 +30,7 @@ import commissionScanRouter from './routes/commissionScan'
 import chemicalEvaluationsRouter from './routes/chemicalEvaluations'
 import chemicalRequestsRouter from './routes/chemicalRequests'
 import formSignaturesRouter from './routes/formSignatures'
+import approvalChainsRouter from './routes/approvalChains'
 import qcDailyLogsRouter from './routes/qcDailyLogs'
 import productCounterPlansRouter from './routes/productCounterPlans'
 import chemPreparationsRouter from './routes/chemPreparations'
@@ -87,6 +88,7 @@ app.use('/api/v1/lab-daily-logs', labDailyLogsRouter)
 app.use('/api/v1/commission-scan', commissionScanRouter)
 app.use('/api/v1/chemical-evaluations', chemicalEvaluationsRouter)
 app.use('/api/v1/chemical-requests', chemicalRequestsRouter)
+app.use('/api/v1/approval-chains', approvalChainsRouter)
 app.use('/api/v1/form-signatures', formSignaturesRouter)
 app.use('/api/v1/qc-daily-logs', qcDailyLogsRouter)
 app.use('/api/v1/product-counter-plans', productCounterPlansRouter)

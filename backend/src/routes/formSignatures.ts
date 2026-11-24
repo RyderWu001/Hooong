@@ -3,7 +3,7 @@ import prisma from '../db/client'
 import { requireAuth, type AuthRequest } from '../middleware/auth'
 import { requirePermission } from '../middleware/permission'
 import { parseId } from '../lib/query'
-import { APPROVAL_CHAINS } from '../lib/approvalChains'
+import { getChain } from '../lib/approvalChains'
 
 const router = Router()
 
@@ -54,8 +54,8 @@ router.post('/', requireAuth, requirePermission('forms', 'edit'), async (req: Au
     return
   }
 
-  const chain = APPROVAL_CHAINS[String(formType)]
-  const slot = Array.isArray(chain) ? chain.find(s => s.name === slotName && s.order === order) : undefined
+  const chain = await getChain(String(formType))
+  const slot = chain.find(s => s.name === slotName && s.order === order)
   if (!slot) {
     res.status(400).json({ success: false, error: { code: 'INVALID_SLOT', message: '表單類型或簽核關卡不正確' } })
     return

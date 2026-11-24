@@ -4,7 +4,7 @@ import {
   CheckCircleOutlined, ClockCircleOutlined, UploadOutlined,
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { APPROVAL_CHAINS } from '../constants/approvalChains'
+import { useApprovalChainStore } from '../stores/approvalChainStore'
 import {
   getFormSignatures, applySignature, retractSignature, getMySignature,
   type FormSignatureRecord,
@@ -29,7 +29,9 @@ interface Props {
 export default function ApprovalChain({ formType, formId, onUpdate }: Props) {
   const { user } = useAuthStore()
   const { can } = usePermissions()
-  const chain = APPROVAL_CHAINS[formType] ?? []
+  const chain = useApprovalChainStore(st => st.chains)[formType] ?? []
+  const loadChains = useApprovalChainStore(st => st.load)
+  useEffect(() => { loadChains() }, [loadChains])
   const [sigs, setSigs] = useState<FormSignatureRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [signingSlot, setSigningSlot] = useState<{ name: string; order: number } | null>(null)

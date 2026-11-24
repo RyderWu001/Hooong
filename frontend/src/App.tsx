@@ -36,6 +36,7 @@ import SamplesPage from './pages/samples/SamplesPage'
 import TraceabilityPage from './pages/traceability/TraceabilityPage'
 import KnowledgePage from './pages/knowledge/KnowledgePage'
 import PermissionsPage from './pages/permissions/PermissionsPage'
+import ApprovalFlowSettingsPage from './pages/approvals/ApprovalFlowSettingsPage'
 import LabDailyLogPage from './pages/forms/LabDailyLogPage'
 import SampleSubmissionPage from './pages/forms/SampleSubmissionPage'
 import ChemicalEvaluationPage from './pages/forms/ChemicalEvaluationPage'
@@ -220,6 +221,14 @@ export default function App() {
               element={
                 <ProtectedRoute roles={['ADMIN']}>
                   <PermissionsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="approval-flows"
+              element={
+                <ProtectedRoute roles={['ADMIN']}>
+                  <ApprovalFlowSettingsPage />
                 </ProtectedRoute>
               }
             />

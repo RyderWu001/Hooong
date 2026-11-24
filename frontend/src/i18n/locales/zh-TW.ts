@@ -121,6 +121,7 @@ export default {
     dropdowns: '選項管理',
     experimentTemplates: '實驗範本',
     permissions: '權限管理',
+    approvalFlows: '簽核流程設定',
     // 表單（名稱對齊需求文件）
     labDailyLog: '化驗室每日工作日誌',
     sampleSubmissions: '送樣連絡單',

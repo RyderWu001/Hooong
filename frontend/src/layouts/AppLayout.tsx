@@ -201,6 +201,7 @@ export default function AppLayout() {
               { key: '/dropdowns',   icon: <UnorderedListOutlined />,     label: t('menu.dropdowns') },
               { key: '/experiment-templates', icon: <ExperimentOutlined />, label: t('menu.experimentTemplates') },
               { key: '/permissions', icon: <SafetyCertificateOutlined />, label: t('menu.permissions') },
+              { key: '/approval-flows', icon: <ApartmentOutlined />, label: t('menu.approvalFlows') },
             ],
           },
         ]

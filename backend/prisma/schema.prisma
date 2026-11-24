@@ -945,3 +945,17 @@ model FormSignature {
   @@index([signedById])
   @@index([createdAt])
 }
+
+/// 管理員自訂的簽核關卡。某表單類型在此表沒有任何列時，沿用程式內建的預設關卡。
+model ApprovalChainSlot {
+  id        Int      @id @default(autoincrement())
+  formType  String
+  slotOrder Int
+  name      String
+  roles     String[]
+  updatedAt DateTime @updatedAt
+  updatedBy Int?
+
+  @@unique([formType, slotOrder])
+  @@unique([formType, name])
+}
