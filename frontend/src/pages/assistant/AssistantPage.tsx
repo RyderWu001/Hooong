@@ -11,8 +11,9 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   askAssistant, getAssistantStatus, TOOL_LABEL, prepareExperimentDraft, confirmExperimentDraft, type ExperimentDraftReply,
-  type ChatTurn, type ToolCallRecord, type AssistantStatus, type AssistantMode, type RoutingInfo,
+  type ChatTurn, type ToolCallRecord, type AssistantStatus, type AssistantMode, type RoutingInfo, type SecurityWarning,
 } from '../../api/assistant'
+import InjectionWarning from '../../components/InjectionWarning'
 import styles from './AssistantPage.module.css'
 import TemplateAssistantPanel from './TemplateAssistantPanel'
 import ExperimentInsightsPanel from './ExperimentInsightsPanel'
@@ -24,6 +25,7 @@ interface Message extends ChatTurn {
   /** 助理訊息才有：這次回答查了哪些資料 */
   toolCalls?: ToolCallRecord[]
   routing?: RoutingInfo
+  securityWarnings?: SecurityWarning[]
   failed?: boolean
 }
 
@@ -76,6 +78,7 @@ export default function AssistantPage() {
         content: reply.answer,
         toolCalls: reply.toolCalls,
         routing: reply.routing,
+        securityWarnings: reply.securityWarnings,
       }])
     } catch (err) {
       const code = (err as { response?: { data?: { error?: { code?: string } } } })
@@ -204,6 +207,7 @@ export default function AssistantPage() {
               />
               <div className={m.role === 'user' ? styles.bubbleUser : styles.bubbleBot}>
                 <Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{m.content}</Paragraph>
+                <InjectionWarning warnings={m.securityWarnings} />
                 {m.routing && <div style={{ marginTop: 8 }}>
                   <Tag color={m.routing.engine === 'cloud' ? 'purple' : 'green'}>{m.routing.engine === 'cloud' ? '雲端摘要' : m.routing.engine === 'preview' ? '遮蔽預覽・未傳送' : '本地處理'}</Tag>
                   <Text type="secondary">{m.routing.reason}</Text>
@@ -241,6 +245,7 @@ export default function AssistantPage() {
         )}
         {draft && <Card size="small" title="實驗草稿・尚未儲存" style={{ margin: '16px 0' }}>
           <Alert type="warning" showIcon message={draft.engine === 'rules' ? '這是基本草稿，尚未執行 AI 補全。僅整理明確資料；其他需求保留於描述，請逐項核對。' : '請核對所有條件與步驟。標示「AI 建議」的內容尚未經實際驗證；確認採用後才會儲存。'} />
+          <InjectionWarning warnings={draft.securityWarnings} />
           <Paragraph style={{ marginTop: 12 }}><strong>{draft.draft.title || '尚未填寫名稱'}</strong><br />
             範本：{draft.templateName || '待補充'} {draft.draft.inferredTemplate && <Tag color="orange">AI 建議</Tag>}　日期：{draft.draft.experimentDate || '待補充'}<br />
             配方：{draft.draft.formulaCode || '不綁定配方'}<br />

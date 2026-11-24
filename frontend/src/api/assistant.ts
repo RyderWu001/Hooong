@@ -17,7 +17,16 @@ export interface RoutingInfo {
   disclosed: string[]
   payload?: unknown
 }
+/** 資料或回答中偵測到疑似提示注入的內容 */
+export interface SecurityWarning {
+  rule: string
+  label: string
+  source: string
+  excerpt: string
+  stage: 'data' | 'answer'
+}
 export interface AssistantReply {
+  securityWarnings?: SecurityWarning[]
   routing?: RoutingInfo
   answer: string
   /** 這次回答查了哪些資料，供使用者驗證來源 */
@@ -57,6 +66,7 @@ export const TOOL_LABEL: Record<string, string> = {
 }
 
 export interface ExperimentDraftReply {
+  securityWarnings?: SecurityWarning[]
   engine?: 'rules' | 'model'
   reviewRequired: boolean
   completionLevel: 'faithful' | 'common'
@@ -98,6 +108,7 @@ export interface TemplateDraft {
 export interface TemplateReply {
   draft: TemplateDraft; token: string; engine: 'rules' | 'local' | 'cloud'; target: 'rules' | 'local' | 'cloud'; reason: string
   disclosed: string[]; cloudSummary: { topic: string; goals: string[] } | null
+  securityWarnings?: SecurityWarning[]
 }
 export const prepareTemplateDraft = (question: string, signal: AbortSignal) => client.post<{ data: TemplateReply }>('/assistant/template-draft', { question }, { signal, timeout: 10000 }).then(r => r.data.data)
 export const enrichTemplateDraft = (token: string, signal: AbortSignal) => client.post<{ data: TemplateReply }>('/assistant/template-draft/enrich', { token }, { signal, timeout: 25000 }).then(r => r.data.data)
@@ -118,6 +129,7 @@ export interface ResultAnalysis {
   experiments: { id: number; code: string; date: string; templateName: string | null; groups: InsightGroup[]; resultDescription: string; status: string | null }[]
   metrics: { dimension: string; points: { experimentId: number; code: string; date: string; value: number | null }[]; stats: { n: number; min: number; max: number; mean: number; sampleSd: number | null; dateChange: number | null; outliers: string[] } | null }[]
   warnings: string[]; summary: string; engine: 'rules' | 'local'; modelNotice?: string
+  securityWarnings?: SecurityWarning[]
 }
 export const getInsightExperiments = () => client.get<{ data: InsightExperiment[] }>('/assistant/insight-experiments').then(r => r.data.data)
 export const findHistoryExperiments = (question: string, referenceId?: number) => client.post<{ data: { matches: HistoryMatch[]; searched: number; capped: boolean; notice: string } }>('/assistant/history-search', { question, referenceId }).then(r => r.data.data)

@@ -5,6 +5,9 @@ import prisma from '../db/client'
 import { requireAuth, type AuthRequest } from '../middleware/auth'
 import { validateNumericParams } from '../lib/query'
 import { aiLimiter } from '../middleware/rateLimit'
+import {
+  UNTRUSTED_DATA_RULE, checkAnswer, dedupeWarnings, logWarnings, scanForInjection, wrapUntrusted, type SecurityWarning,
+} from '../lib/aiInjectionGuard'
 
 const router = Router()
 validateNumericParams(router)
@@ -187,17 +190,25 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
     return
   }
 
-  const systemPrompt = `你是實驗室資訊管理系統的AI助理，擅長配方管理、材料與化學品、品質管理、實驗紀錄等領域知識。你可以參考系統內的知識庫文章、過去的配方與實驗紀錄來回答問題（例如協助從過去資料中找出符合特定性能需求的配方）。請用繁體中文回答，語氣專業但易懂；若參考資料中找不到答案，請誠實告知，不要編造。`
+  const systemPrompt = `你是實驗室資訊管理系統的AI助理，擅長配方管理、材料與化學品、品質管理、實驗紀錄等領域知識。你可以參考系統內的知識庫文章、過去的配方與實驗紀錄來回答問題（例如協助從過去資料中找出符合特定性能需求的配方）。請用繁體中文回答，語氣專業但易懂；若參考資料中找不到答案，請誠實告知，不要編造。${UNTRUSTED_DATA_RULE}`
+
+  // 參考資料全是使用者可編輯的自由文字：逐筆用隨機標記包起來（資料與指令分離），並掃描可疑指令
+  const dataWarnings: SecurityWarning[] = []
+  const untrusted = (kind: string, title: string, body: string) => {
+    const source = `${kind}：${title}`
+    dataWarnings.push(...scanForInjection(`${title}\n${body}`, source))
+    return wrapUntrusted(source, `### ${title}\n${body}`)
+  }
 
   const contextText = [
     articles.length > 0
-      ? `**知識庫參考資料：**\n${articles.map((a) => `### ${a.title}\n${a.content}`).join('\n\n')}`
+      ? `**知識庫參考資料：**\n${articles.map((a) => untrusted('知識庫文章', a.title, a.content)).join('\n\n')}`
       : '',
     formulas.length > 0
-      ? `**配方參考資料：**\n${formulas.map((f) => `### ${f.code} ${f.name}\n類別：${f.category ?? '未分類'} / ${f.productType}\n說明：${f.description}`).join('\n\n')}`
+      ? `**配方參考資料：**\n${formulas.map((f) => untrusted('配方', `${f.code} ${f.name}`, `類別：${f.category ?? '未分類'} / ${f.productType}\n說明：${f.description}`)).join('\n\n')}`
       : '',
     experiments.length > 0
-      ? `**實驗紀錄參考資料：**\n${experiments.map((e) => `### ${e.code}（配方：${e.formula?.name ?? '無'}）\n客戶：${e.clientCompany ?? '無'}\n備註：${e.notes}\n結論：${[e.conclusionBefore, e.conclusionAfter].filter(Boolean).join(' → ') || e.result?.description || '無'}`).join('\n\n')}`
+      ? `**實驗紀錄參考資料：**\n${experiments.map((e) => untrusted('實驗紀錄', `${e.code}（配方：${e.formula?.name ?? '無'}）`, `客戶：${e.clientCompany ?? '無'}\n備註：${e.notes}\n結論：${[e.conclusionBefore, e.conclusionAfter].filter(Boolean).join(' → ') || e.result?.description || '無'}`)).join('\n\n')}`
       : '',
   ].filter(Boolean).join('\n\n')
 
@@ -242,11 +253,15 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
     throw e
   }
 
+  const securityWarnings = dedupeWarnings([...dataWarnings, ...checkAnswer(answer, dataWarnings)])
+  logWarnings('knowledge-chat', securityWarnings)
+
   res.json({
     success: true,
     data: {
       answer,
       relatedArticles: articles.map((a) => ({ id: a.id, title: a.title })),
+      securityWarnings,
       aiEnabled: true,
     },
   })

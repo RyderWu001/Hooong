@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Collapse, Empty, Input, Select, Space, Table, Tag, Typography, message } from 'antd'
 import { Link } from 'react-router-dom'
+import InjectionWarning from '../../components/InjectionWarning'
 import { analyzeExperimentResults, findHistoryExperiments, getInsightExperiments, type HistoryMatch, type InsightExperiment, type ResultAnalysis, type InsightGroup } from '../../api/assistant'
 const { Text, Paragraph } = Typography
 const errorText = (e: unknown) => (e as { response?: { data?: { error?: { message?: string } } } }).response?.data?.error?.message || '讀取失敗，請稍後重試'
@@ -50,6 +51,7 @@ export default function ExperimentInsightsPanel({ task }: { task: 'history' | 'a
       <Space wrap><Button type="primary" loading={loading} disabled={!ids.length} onClick={() => run()}>計算結果摘要</Button><Button loading={loading} disabled={!ids.length} onClick={() => run(true)}>本機 AI 整理重點</Button></Space>
       {analysis && <>
         <Tag style={{ marginTop: 12 }} color={analysis.engine === 'local' ? 'green' : 'blue'}>{analysis.engine === 'local' ? '本機 AI 已整理重點' : '本機程式計算'}</Tag>
+        <InjectionWarning warnings={analysis.securityWarnings} />
         <Alert style={{ margin: '12px 0' }} type="info" message="各組條件是設計設定，不是分組量測值；目前無法計算組間實測差異。" description={analysis.modelNotice} />
         <Text strong>組別設計條件比較（設定值）</Text>
         <Table size="small" pagination={false} rowKey={r => `${r.templateName}-${r.field}`} dataSource={analysis.groupComparisons} columns={[

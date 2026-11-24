@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Input, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd'
 import { Link } from 'react-router-dom'
 import { prepareTemplateDraft, enrichTemplateDraft, saveTemplateDraft, supplementTemplateDraft, type TemplateDraft, type TemplateReply } from '../../api/assistant'
+import InjectionWarning from '../../components/InjectionWarning'
 
 const types = [{ value: 'text', label: '文字' }, { value: 'textarea', label: '多行文字' }, { value: 'number', label: '數值' }, { value: 'select', label: '單選' }, { value: 'multiselect', label: '多選' }, { value: 'date', label: '日期' }]
 export default function TemplateAssistantPanel() {
@@ -63,6 +64,7 @@ export default function TemplateAssistantPanel() {
       {draft && reply && <Card size="small" title="實驗範本草稿・尚未儲存">
         <Tag color={reply.engine === 'cloud' ? 'purple' : 'green'}>{reply.engine === 'cloud' ? '雲端補充' : reply.engine === 'local' ? '本機模型補充' : '本地基本範本'}</Tag>
         <Typography.Paragraph>{reply.reason}</Typography.Paragraph>
+        <InjectionWarning warnings={reply.securityWarnings} />
         <Button style={{ marginBottom: 12 }} disabled={disabled} onClick={supplement}>依常識詳細補全（保留修改）</Button>
         <Typography.Paragraph type="secondary">補全包含設計目的、固定條件、獨立重複、設備、判定與數據分析。每個欄位的「填寫建議」提供方法及需確認的條件，數值型欄位的建議也會保留。</Typography.Paragraph>
         {reply.cloudSummary && <details><summary>{reply.disclosed.length > 0 ? '已送出補充請求的通用摘要' : '預計傳送的通用摘要'}</summary><pre>{JSON.stringify(reply.cloudSummary, null, 2)}</pre></details>}

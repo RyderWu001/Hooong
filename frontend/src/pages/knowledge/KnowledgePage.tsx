@@ -12,6 +12,8 @@ import {
   getArticles, getArticleCategories, createArticle, updateArticle, deleteArticle, aiChat,
 } from '../../api/knowledge'
 import type { KnowledgeArticle } from '../../types'
+import type { SecurityWarning } from '../../api/assistant'
+import InjectionWarning from '../../components/InjectionWarning'
 import dayjs from 'dayjs'
 
 const { TextArea } = Input
@@ -20,6 +22,7 @@ const { Text } = Typography
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  securityWarnings?: SecurityWarning[]
 }
 
 export default function KnowledgePage() {
@@ -124,9 +127,11 @@ export default function KnowledgePage() {
     setChatHistory((h) => [...h, userMsg])
     setChatLoading(true)
     try {
-      const res = await aiChat(q, chatHistory.slice(-6))
+      // 只送 role / content，不把前端專用的警示欄位傳回後端
+      const res = await aiChat(q, chatHistory.slice(-6).map(({ role, content }) => ({ role, content })))
       const answer = res.data.data.answer as string
-      setChatHistory((h) => [...h, { role: 'assistant', content: answer }])
+      const securityWarnings = (res.data.data.securityWarnings ?? []) as SecurityWarning[]
+      setChatHistory((h) => [...h, { role: 'assistant', content: answer, securityWarnings }])
     } catch {
       setChatHistory((h) => [...h, { role: 'assistant', content: '⚠️ 發生錯誤，請稍後再試。' }])
     } finally {
@@ -345,8 +350,9 @@ export default function KnowledgePage() {
                 }
                 title={<Text strong>{msg.role === 'user' ? '您' : 'AI 助理'}</Text>}
                 description={
-                  <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7, marginTop: 4 }}>
-                    {msg.content}
+                  <div style={{ lineHeight: 1.7, marginTop: 4 }}>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                    <InjectionWarning warnings={msg.securityWarnings} />
                   </div>
                 }
               />

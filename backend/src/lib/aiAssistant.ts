@@ -1,6 +1,9 @@
 import OpenAI from 'openai'
 import { zodFunction } from 'openai/helpers/zod'
 import { toolsForRole, type ToolSpec } from './aiTools'
+import {
+  UNTRUSTED_DATA_RULE, checkAnswer, dedupeWarnings, logWarnings, scanData, wrapUntrustedData, type SecurityWarning,
+} from './aiInjectionGuard'
 
 /**
  * AI 助理：讓使用者用自然語言查詢實驗室資料。
@@ -42,6 +45,8 @@ export interface AssistantReply {
   /** 這次回答實際查了哪些資料，讓使用者能驗證來源 */
   toolCalls: ToolCallRecord[]
   usage: { inputTokens: number; outputTokens: number }
+  /** 資料或回答中偵測到疑似提示注入的內容，供前端提醒使用者人工確認 */
+  securityWarnings?: SecurityWarning[]
 }
 
 export class AiNotConfiguredError extends Error {
@@ -70,7 +75,8 @@ const SYSTEM_PROMPT = `你是實驗室資訊管理系統的 AI 助理，協助�
   若使用者這樣問，說明樣本不足以支持該推論。
 - 你只能查詢，不能修改任何資料。使用者要求變更時，請他們到對應頁面操作。
 - 涉及法規合規（MRSL／ZDHC）、品質判定是否合格時，只提供資料供人判斷，
-  不要代替使用者做出合規結論。`
+  不要代替使用者做出合規結論。
+${UNTRUSTED_DATA_RULE}`
 
 /**
  * Ollama 對 Qwen2.5 的 tool call 解析不夠穩：只要模型在 <tool_call> 標籤前多講
@@ -143,6 +149,7 @@ export async function askAssistant(opts: {
   let inputTokens = 0
   let outputTokens = 0
   let answer = ''
+  const dataWarnings: SecurityWarning[] = []
 
   // OpenAI 的 SDK 不提供自動工具迴圈，需自行處理 呼叫 → 執行 → 回填 的循環
   for (let round = 0; round < MAX_ITERATIONS; round++) {
@@ -199,18 +206,26 @@ export async function askAssistant(opts: {
         }
       }
 
+      // 工具回傳的內容（配方說明、實驗備註…）是使用者可編輯的自由文字：掃描並用隨機標記包起來
+      // 掃描與改寫都針對「字串值」做（直接對 JSON 文字做的話，換行會變成 \n 兩個字元，換行後的角色標記就偵測不到）
+      dataWarnings.push(...scanData(result, `查詢工具：${call.function.name}`))
       messages.push({
         role: 'tool',
         tool_call_id: call.id,
-        content: JSON.stringify(result),
+        content: wrapUntrustedData(`查詢工具 ${call.function.name}`, result),
       })
     }
   }
 
+  const finalAnswer = answer.trim() || '（沒有取得回覆內容，請重新提問）'
+  const securityWarnings = dedupeWarnings([...dataWarnings, ...checkAnswer(finalAnswer, dataWarnings)])
+  logWarnings('assistant', securityWarnings)
+
   return {
-    answer: answer.trim() || '（沒有取得回覆內容，請重新提問）',
+    answer: finalAnswer,
     toolCalls,
     usage: { inputTokens, outputTokens },
+    securityWarnings,
   }
 }
 
