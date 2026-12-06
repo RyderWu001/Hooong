@@ -1,3 +1,4 @@
+import { tryFastAnswer } from './aiFastPath'
 import OpenAI from 'openai'
 import { zodFunction } from 'openai/helpers/zod'
 import { toolsForRole, type ToolSpec } from './aiTools'
@@ -25,6 +26,8 @@ const MODEL = localModel()
 
 /** 單次對話最多讓模型呼叫幾輪工具，避免異常情況下無限循環 */
 const MAX_ITERATIONS = 8
+const MAX_OUTPUT_TOKENS = 600
+const REQUEST_TIMEOUT_MS = 240_000
 
 /** 問題長度上限——每次呼叫都是實際費用 */
 export const MAX_QUESTION_LENGTH = 2000
@@ -72,7 +75,11 @@ ${scopeRule(OUT_OF_SCOPE_REPLY)}
 - 回答前先用工具查詢實際資料，不要憑印象回答。使用者問的是他們自己系統裡的資料。
 - 需要多步驟時就多次呼叫工具。例如比較兩個配方要分別查詢兩次。
 - 用繁體中文回答，語氣專業、簡潔。數字保留兩位小數，金額標明幣別。
-- 條列資料時用表格或清單，不要寫成一大段文字。
+- 條列資料時用表格或清單，不要寫成一大段文字。最多列 5 筆，回答保持精簡。
+- 絕對不要在回答中輸出 JSON、程式碼或 <tool_call> 標籤；要查資料就直接呼叫工具。
+- 「有幾筆／有多少」這類數量問題一律用 count_experiments／count_formulas／count_samples，不要自己數搜尋結果的筆數。
+- 使用者用口語或同義詞描述時（例如「寶寶用的洗衣服的東西」），先換成正式名稱或常見同義詞（嬰幼兒、嬰兒、洗衣精）再查；查不到就換一種說法再試，不要直接反問使用者。
+- 實驗編號（如 DTG-EXP-001）放在 search_experiments 的 keyword；配方代號（如 DTG-F044）才放 formulaCode。
 
 務必遵守：
 - 只根據查到的資料回答。查不到就說查不到，不要臆測或編造數值。
@@ -91,9 +98,56 @@ ${UNTRUSTED_DATA_RULE}`
  * 避免這種「漏解析」的原始文字被誤當成最終答案顯示給使用者。
  */
 function extractFallbackToolCalls(
-  content: string | null | undefined
+  content: string | null | undefined,
+  knownTools: Set<string> = new Set()
 ): OpenAI.Chat.ChatCompletionMessageToolCall[] {
-  if (!content || !content.includes('<tool_call>')) return []
+  if (!content) return []
+
+  // 另一種常見的漏解析：模型直接輸出 {"name": "...", "arguments": {...}}，前後可能夾雜亂字、
+  // ```json 圍欄或只剩 </tool_call>，使用者就會看到一段程式碼。
+  // 掃描文字中每個平衡的 {...}，名稱必須是已知工具才還原，避免把一般 JSON 誤判成工具呼叫。
+  if (!content.includes('<tool_call>')) {
+    const out: OpenAI.Chat.ChatCompletionMessageToolCall[] = []
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] !== '{') continue
+      let depth = 0
+      let inStr = false
+      let j = i
+      for (; j < content.length; j++) {
+        const ch = content[j]
+        if (inStr) {
+          if (ch === '\\') j++
+          else if (ch === '"') inStr = false
+        } else if (ch === '"') inStr = true
+        else if (ch === '{') depth++
+        else if (ch === '}' && --depth === 0) break
+      }
+      if (depth !== 0) break
+      try {
+        const c = JSON.parse(content.slice(i, j + 1))
+        // 「工具名稱 {參數}」格式：名稱在大括號前面，JSON 本身只有參數
+        const before = content.slice(Math.max(0, i - 60), i)
+        const named = [...knownTools].find((n) => new RegExp(`${n}\\s*[:：(]?\\s*$`).test(before))
+        if (named && typeof c === 'object' && c !== null && typeof c.name !== 'string') {
+          out.push({
+            id: `fallback_${Date.now()}_${out.length}`,
+            type: 'function',
+            function: { name: named, arguments: JSON.stringify(c.arguments ?? c) },
+          })
+        } else if (typeof c?.name === 'string' && knownTools.has(c.name)) {
+          out.push({
+            id: `fallback_${Date.now()}_${out.length}`,
+            type: 'function',
+            function: { name: c.name, arguments: JSON.stringify(c.arguments ?? c.parameters ?? {}) },
+          })
+        }
+      } catch {
+        // 不是合法 JSON，略過
+      }
+      i = j
+    }
+    return out
+  }
 
   const calls: OpenAI.Chat.ChatCompletionMessageToolCall[] = []
   const pattern = /<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g
@@ -138,10 +192,17 @@ export async function askAssistant(opts: {
 }): Promise<AssistantReply> {
   if (!isAiConfigured()) throw new AiNotConfiguredError()
 
-  const client = new OpenAI({ baseURL: OLLAMA_BASE_URL, apiKey: 'ollama' })
+  const client = new OpenAI({ baseURL: OLLAMA_BASE_URL, apiKey: 'ollama', timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 })
   const specs = await toolsForRole(opts.role)
   const specByName = new Map(specs.map((s) => [s.name, s]))
   const toolCalls: ToolCallRecord[] = []
+
+  // 快速通道：單純的查詢（某編號、有沒有某配方、列出失敗實驗…）直接用程式回答，不跑模型。
+  // 工具清單已依角色過濾，所以權限行為與模型路徑相同；規則沒把握時回傳 null 才交給模型。
+  const fast = await tryFastAnswer({ question: opts.question, history: opts.history, specs })
+  if (fast) {
+    return { answer: fast.answer, toolCalls: fast.toolCalls, usage: { inputTokens: 0, outputTokens: 0 }, securityWarnings: [] }
+  }
 
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -163,7 +224,8 @@ export async function askAssistant(opts: {
       model: MODEL,
       messages,
       tools: buildTools(specs),
-      // 累計整段對話的用量，而不是只算最後一次
+      // 本機模型約每秒 6 個 token，上限避免一次寫出整頁長表格而讓使用者等數分鐘
+      max_tokens: MAX_OUTPUT_TOKENS,
     })
     inputTokens += completion.usage?.prompt_tokens ?? 0
     outputTokens += completion.usage?.completion_tokens ?? 0
@@ -173,7 +235,7 @@ export async function askAssistant(opts: {
 
     // Ollama 有時解析不出 Qwen 的 <tool_call> 標籤，退而求其次自己從內容還原
     if (!msg.tool_calls || msg.tool_calls.length === 0) {
-      const fallbackCalls = extractFallbackToolCalls(msg.content)
+      const fallbackCalls = extractFallbackToolCalls(msg.content, new Set(specByName.keys()))
       if (fallbackCalls.length > 0) {
         msg.tool_calls = fallbackCalls
         msg.content = null
@@ -239,4 +301,23 @@ export async function askAssistant(opts: {
 export async function describeTools(role: string) {
   const specs = await toolsForRole(role)
   return specs.map((s) => ({ name: s.name, description: s.description }))
+}
+
+/**
+ * 預熱本機模型：Ollama 閒置約 5 分鐘就會把模型卸載，下一題得重新載入 4～5 GB，
+ * 使用者會多等十幾秒。啟動時載入一次，並要求保留 30 分鐘。失敗不影響服務。
+ */
+export async function warmUpModel(): Promise<void> {
+  if (!isAiConfigured()) return
+  try {
+    const base = new URL(OLLAMA_BASE_URL)
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) return
+    await fetch(`${base.origin}/api/generate`, {
+      method: 'POST',
+      body: JSON.stringify({ model: MODEL, prompt: '', keep_alive: '30m', stream: false }),
+      signal: AbortSignal.timeout(120_000),
+    })
+  } catch {
+    // Ollama 沒開或模型不存在：略過，使用者第一次提問時才會看到錯誤
+  }
 }

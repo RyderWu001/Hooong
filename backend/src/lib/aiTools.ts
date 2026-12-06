@@ -407,34 +407,53 @@ const searchExperiments: ToolSpec = {
     '注意：回傳的成敗結果僅供參考，樣本數不足時不應據此推論配方優劣。',
   module: 'experiments',
   inputSchema: z.object({
-    keyword: z.string().nullable().optional().describe('實驗編號、備註或客戶名稱的關鍵字'),
+    keyword: z.string().nullable().optional().describe('實驗編號（例如 DTG-EXP-001，編號請放在這裡）、備註或客戶名稱的關鍵字'),
     resultStatus: z.enum(['SUCCESS', 'FAILED', 'OBSERVING', 'NEEDS_ADJUST']).nullable().optional(),
-    formulaCode: z.string().nullable().optional().describe('限定某個配方的實驗'),
+    formulaCode: z.string().nullable().optional().describe('配方代號（例如 DTG-F044，不是實驗編號），限定某個配方的實驗'),
     limit: z.number().int().min(1).max(MAX_ROWS).nullable().optional(),
   }),
   run: async (i) => {
-    const rows = await prisma.experiment.findMany({
-      where: {
-        ...(i.keyword && {
-          OR: [
-            { code: { contains: i.keyword, mode: 'insensitive' } },
-            { notes: { contains: i.keyword, mode: 'insensitive' } },
-            { clientCompany: { contains: i.keyword, mode: 'insensitive' } },
-          ],
-        }),
-        ...(i.resultStatus && { result: { status: i.resultStatus } }),
-        ...(i.formulaCode && { formula: { code: { contains: i.formulaCode, mode: 'insensitive' } } }),
-      },
-      take: i.limit ?? 10,
-      orderBy: { experimentDate: 'desc' },
-      select: {
-        id: true, code: true, category: true, experimentDate: true,
-        notes: true, clientCompany: true,
-        formula: { select: { code: true, name: true } },
-        experimenter: { select: { username: true } },
-        result: { select: { status: true, score: true, description: true, improvement: true } },
-      },
+    const take = i.limit ?? 5
+    const buildWhere = (useKeyword: boolean) => ({
+      ...(useKeyword && i.keyword && {
+        OR: [
+          { code: { contains: i.keyword, mode: 'insensitive' as const } },
+          { notes: { contains: i.keyword, mode: 'insensitive' as const } },
+          { clientCompany: { contains: i.keyword, mode: 'insensitive' as const } },
+        ],
+      }),
+      ...(i.resultStatus && { result: { status: i.resultStatus } }),
+      ...(i.formulaCode && { formula: { code: { contains: i.formulaCode, mode: 'insensitive' as const } } }),
     })
+    // 本機小模型常自行編造關鍵字（例如把「最近」寫成假的編號）。有其他篩選條件時，
+    // 關鍵字查不到就忽略關鍵字重查，避免回覆「查無資料」。
+    const hasOtherFilter = Boolean(i.resultStatus || i.formulaCode)
+    const query = (useKeyword: boolean) =>
+      prisma.experiment.findMany({
+        where: buildWhere(useKeyword),
+        take,
+        orderBy: { experimentDate: 'desc' },
+        select: {
+          id: true, code: true, category: true, experimentDate: true,
+          notes: true, clientCompany: true,
+          formula: { select: { code: true, name: true } },
+          experimenter: { select: { username: true } },
+          result: { select: { status: true, score: true, description: true, improvement: true } },
+          _count: { select: { groups: true, samples: true } },
+          groups: {
+            orderBy: { groupOrder: 'asc' },
+            select: {
+              name: true, conditions: true, isSuccess: true, notes: true,
+              steps: { orderBy: { stepOrder: 'asc' }, select: { description: true } },
+            },
+          },
+        },
+      })
+    let rows = await query(true)
+    if (rows.length === 0 && i.keyword && hasOtherFilter) rows = await query(false)
+    // 結果只有 1～3 筆時才附上試驗組條件與步驟（讓「某實驗的試驗組條件」可以被回答），
+    // 筆數多時只給組數，避免本機模型的上下文被塞滿而變慢或答錯。
+    const withDetail = rows.length <= 3
     return rows.map((r) => ({
       code: r.code,
       category: r.category,
@@ -443,6 +462,17 @@ const searchExperiments: ToolSpec = {
       experimenter: r.experimenter.username,
       client: r.clientCompany,
       notes: r.notes || null,
+      groupCount: r._count.groups,
+      sampleCount: r._count.samples,
+      ...(withDetail && {
+        groups: r.groups.map((g) => ({
+          name: g.name,
+          conditions: g.conditions,
+          isSuccess: g.isSuccess,
+          notes: g.notes || null,
+          steps: g.steps.map((s) => s.description),
+        })),
+      }),
       result: r.result
         ? {
             status: r.result.status,
@@ -452,6 +482,112 @@ const searchExperiments: ToolSpec = {
           }
         : null,
     }))
+  },
+}
+
+// ── 統計 ──────────────────────────────────────────────────
+// 「有幾筆」「各狀態各幾筆」必須由資料庫計數：搜尋工具只回傳前幾筆明細，
+// 模型若自己數列數會得到 5 或 25 這種錯誤答案，而且看起來像對的。
+const toBuckets = (rows: { key: string | null; n: number }[], limit = 10) =>
+  rows
+    .map((r) => ({ name: r.key ?? '（未填）', count: r.n }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+
+const countExperiments: ToolSpec = {
+  name: 'count_experiments',
+  description:
+    '統計實驗筆數。回答「有幾筆實驗」「失敗的實驗有幾筆」「各結果狀態各幾筆」這類數量問題時使用，' +
+    '回傳總數，以及依結果狀態、類別、客戶的分組筆數。不回傳實驗明細。',
+  module: 'experiments',
+  inputSchema: z.object({
+    resultStatus: z.enum(['SUCCESS', 'FAILED', 'OBSERVING', 'NEEDS_ADJUST', 'NONE']).nullable().optional()
+      .describe('只統計某種結果狀態；NONE 表示尚無結果'),
+    category: z.string().nullable().optional().describe('實驗類別（例如「配方優化」）'),
+    clientCompany: z.string().nullable().optional().describe('客戶名稱關鍵字'),
+  }),
+  run: async (i) => {
+    const where = {
+      ...(i.category && { category: { contains: i.category, mode: 'insensitive' as const } }),
+      ...(i.clientCompany && { clientCompany: { contains: i.clientCompany, mode: 'insensitive' as const } }),
+      ...(i.resultStatus === 'NONE' && { result: { is: null } }),
+      ...(i.resultStatus && i.resultStatus !== 'NONE' && { result: { status: i.resultStatus } }),
+    }
+    const [total, byStatus, byCategory, byClient] = await Promise.all([
+      prisma.experiment.count({ where }),
+      prisma.experimentResult.groupBy({ by: ['status'], where: { experiment: where }, _count: { _all: true } }),
+      prisma.experiment.groupBy({ by: ['category'], where, _count: { _all: true } }),
+      prisma.experiment.groupBy({ by: ['clientCompany'], where: { ...where, clientCompany: { not: null } }, _count: { _all: true } }),
+    ])
+    const withResult = byStatus.reduce((a, r) => a + r._count._all, 0)
+    return {
+      total,
+      byResultStatus: [
+        ...toBuckets(byStatus.map((r) => ({ key: r.status, n: r._count._all })), 10),
+        ...(total - withResult > 0 ? [{ name: 'NONE', count: total - withResult }] : []),
+      ],
+      byCategory: toBuckets(byCategory.map((r) => ({ key: r.category, n: r._count._all }))),
+      byClient: toBuckets(byClient.map((r) => ({ key: r.clientCompany, n: r._count._all })), 5),
+      filters: { resultStatus: i.resultStatus ?? null, category: i.category ?? null, clientCompany: i.clientCompany ?? null },
+    }
+  },
+}
+
+const countFormulas: ToolSpec = {
+  name: 'count_formulas',
+  description:
+    '統計配方數量。回答「有幾個配方」「已發布的配方有幾個」這類數量問題時使用，' +
+    '回傳總數，以及依產品類型、狀態的分組數量。不回傳配方明細。',
+  module: 'formulas',
+  inputSchema: z.object({
+    productType: z.string().nullable().optional().describe('產品類型關鍵字，例如「液體洗滌劑」'),
+    status: z.string().nullable().optional().describe('狀態：DRAFT/REVIEWING/PUBLISHED/FROZEN/INACTIVE'),
+  }),
+  run: async (i) => {
+    const where = {
+      ...(i.productType && { productType: { contains: i.productType, mode: 'insensitive' as const } }),
+      ...(i.status && { status: i.status }),
+    }
+    const [total, byType, byStatus] = await Promise.all([
+      prisma.formula.count({ where }),
+      prisma.formula.groupBy({ by: ['productType'], where, _count: { _all: true } }),
+      prisma.formula.groupBy({ by: ['status'], where, _count: { _all: true } }),
+    ])
+    return {
+      total,
+      byProductType: toBuckets(byType.map((r) => ({ key: r.productType, n: r._count._all }))),
+      byStatus: toBuckets(byStatus.map((r) => ({ key: r.status, n: r._count._all }))),
+      filters: { productType: i.productType ?? null, status: i.status ?? null },
+    }
+  },
+}
+
+const countSamples: ToolSpec = {
+  name: 'count_samples',
+  description:
+    '統計樣品件數。回答「有幾件樣品」「確認中的樣品有幾件」這類數量問題時使用，' +
+    '回傳總數，以及依狀態、樣品類型的分組數量。不回傳樣品明細。',
+  module: 'samples',
+  inputSchema: z.object({
+    status: z.string().nullable().optional().describe('樣品狀態，例如「確認中」「完成」'),
+    sampleType: z.string().nullable().optional().describe('樣品類型，例如「客戶來樣品」「實驗樣品」'),
+  }),
+  run: async (i) => {
+    const where = {
+      ...(i.status && { status: i.status }),
+      ...(i.sampleType && { sampleType: i.sampleType }),
+    }
+    const [total, byStatus, byType] = await Promise.all([
+      prisma.sample.count({ where }),
+      prisma.sample.groupBy({ by: ['status'], where, _count: { _all: true } }),
+      prisma.sample.groupBy({ by: ['sampleType'], where, _count: { _all: true } }),
+    ])
+    return {
+      total,
+      byStatus: toBuckets(byStatus.map((r) => ({ key: r.status, n: r._count._all }))),
+      bySampleType: toBuckets(byType.map((r) => ({ key: r.sampleType, n: r._count._all }))),
+      filters: { status: i.status ?? null, sampleType: i.sampleType ?? null },
+    }
   },
 }
 
@@ -465,6 +601,9 @@ export const ALL_TOOLS: ToolSpec[] = [
   rankFormulaCost,
   checkInventory,
   searchExperiments,
+  countExperiments,
+  countFormulas,
+  countSamples,
 ]
 
 /** 依角色的檢視權限過濾出可用的工具 */

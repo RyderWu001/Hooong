@@ -42,6 +42,7 @@ import massProductionRouter from './routes/massProduction'
 import dashboardRouter from './routes/dashboard'
 import searchRouter from './routes/search'
 import assistantRouter from './routes/assistant'
+import { warmUpModel } from './lib/aiAssistant'
 
 const app = express()
 const PORT = Number(process.env.PORT ?? 3000)
@@ -144,5 +145,6 @@ if (require.main === module) {
     console.log(`🚀 Server running at http://localhost:${PORT}`)
     // 檢查本機 Ollama 的模型是否存在、是否與團隊約定的版本一致（只提醒，不擋啟動）
     void checkLocalModel()
+    void warmUpModel()
   })
 }

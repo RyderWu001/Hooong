@@ -71,6 +71,19 @@ export default function AssistantPage() {
         const reply = await prepareExperimentDraft(question, draft?.token, level, enrich)
         setReviewedSuggestions(false); setDraft(reply); setSaved(null)
         setMessages(prev => [...prev, { role: 'assistant', content: reply.answer }])
+        // 已有草稿時使用者補充描述：後端「整理」只跑規則、不呼叫模型，過去要再手動按「本機 AI 補全」模型才會跑。
+        // 「依常識詳細補全」模式下改為補充後自動接著補全；失敗時保留剛套用補充的基本草稿。
+        if (!enrich && draft && level === 'common') {
+          setMessages(prev => [...prev, { role: 'assistant', content: '已套用你的補充，正在執行本機 AI 補全…' }])
+          try {
+            const enriched = await prepareExperimentDraft('請保留已指定內容，補全這份草稿。', reply.token, level, true)
+            setReviewedSuggestions(false); setDraft(enriched)
+            setMessages(prev => [...prev, { role: 'assistant', content: enriched.answer }])
+          } catch (e) {
+            const msg = (e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message
+            setMessages(prev => [...prev, { role: 'assistant', content: `${msg || 'AI 補全未完成'}。已保留套用補充後的基本草稿，可按「本機 AI 補全」重試。`, failed: true }])
+          }
+        }
         return
       }
       const reply = await askAssistant(question, history, mode)
