@@ -41,6 +41,7 @@ import massProductionRouter from './routes/massProduction'
 import dashboardRouter from './routes/dashboard'
 import searchRouter from './routes/search'
 import assistantRouter from './routes/assistant'
+import { warmUpModel } from './lib/aiAssistant'
 
 const app = express()
 const PORT = Number(process.env.PORT ?? 3000)
@@ -141,5 +142,6 @@ if (require.main === module) {
     await ensurePermissions().catch((e) => console.warn('⚠️  權限預設值初始化失敗:', e.message))
     await ensureBucket().catch((e) => console.warn('Storage bucket init:', e.message))
     console.log(`🚀 Server running at http://localhost:${PORT}`)
+    void warmUpModel()
   })
 }
