@@ -9,6 +9,7 @@ import { createExperiment } from '../../api/experiments'
 import { getFormulas } from '../../api/formulas'
 import { getExperimentTemplates } from '../../api/experimentTemplates'
 import DropdownSelect from '../../components/DropdownSelect'
+import FormulaRiskAlert from '../../components/FormulaRiskAlert'
 import type { Formula, ExperimentTemplate, CommissionTestItem } from '../../types'
 import dayjs from 'dayjs'
 
@@ -28,6 +29,7 @@ function newTestItem(): CommissionTestItem {
 export default function ExperimentFormPage() {
   const navigate = useNavigate()
   const [form] = Form.useForm()
+  const selectedFormulaId = Form.useWatch('formulaId', form)
   const [loading, setLoading] = useState(false)
   const [formulas, setFormulas] = useState<Formula[]>([])
   const [templates, setTemplates] = useState<ExperimentTemplate[]>([])
@@ -216,6 +218,12 @@ export default function ExperimentFormPage() {
             </Form.Item>
           </Col>
         </Row>
+
+        {selectedFormulaId && (
+          <div style={{ marginBottom: 16 }}>
+            <FormulaRiskAlert formulaId={selectedFormulaId} />
+          </div>
+        )}
 
         <Form.Item name="notes" label="備註">
           <Input.TextArea rows={2} placeholder="實驗目的、委託說明…" />

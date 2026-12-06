@@ -4,11 +4,15 @@ import { requireAuth, requireRole, type AuthRequest } from '../middleware/auth'
 import { aiLimiter } from '../middleware/rateLimit'
 import {
   askAssistant, describeTools, isAiConfigured,
-  AiNotConfiguredError, MAX_QUESTION_LENGTH,
+  AiNotConfiguredError, MAX_QUESTION_LENGTH, OUT_OF_SCOPE_REPLY,
   type ChatTurn,
 } from '../lib/aiAssistant'
 
 import { askHybrid, cloudReady } from '../lib/aiHybrid'
+import { isInScope } from '../lib/aiScope'
+
+const EXPERIMENT_OUT_OF_SCOPE = '這段描述看起來不是實驗需求，無法整理成實驗草稿。請描述要測試的產品、變因與流程，例如「比較三種溫度對洗髮精黏度的影響，各重複三次」。'
+const TEMPLATE_OUT_OF_SCOPE = '這段描述看起來不是實驗範本需求，無法產生範本。請描述要記錄的實驗主題與量測項目，例如「洗髮精黏度與泡沫比較」。'
 
 import { requirePermission, hasPermission } from '../middleware/permission'
 import { generateDraft, prepareDraft, confirmDraft, DraftError } from '../lib/experimentDraft'
@@ -78,6 +82,18 @@ router.post('/ask', requireAuth, aiLimiter, async (req: AuthRequest, res) => {
         .map((h) => ({ role: h.role, content: h.content.slice(0, MAX_QUESTION_LENGTH) }))
     : []
 
+  const previousQuestion = cleanHistory.filter((h) => h.role === 'user').at(-1)?.content.slice(0, 500)
+  if (!(await isInScope(question.trim(), previousQuestion))) {
+    res.json({
+      success: true,
+      data: {
+        answer: OUT_OF_SCOPE_REPLY, toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 },
+        routing: { engine: 'local', reason: '問題不在服務範圍內，未查詢任何資料', disclosed: [] },
+      },
+    })
+    return
+  }
+
   try {
     const reply = await askHybrid({
       question: question.trim(),
@@ -139,6 +155,10 @@ router.post('/experiment-draft', requireAuth, requireRole('ADMIN', 'LAB_STAFF'),
   if (typeof question !== 'string' || !question.trim() || question.length > MAX_QUESTION_LENGTH || (token !== undefined && (typeof token !== 'string' || token.length > 80000))) {
     res.status(400).json({ success: false, error: { message: '請輸入 1–2000 字的實驗描述' } }); return
   }
+  // 只擋新草稿；已有草稿時是在修改內容（例如「日期改為…」），不重新判斷範圍
+  if (token === undefined && !(await isInScope(question.trim()))) {
+    res.status(422).json({ success: false, error: { message: EXPERIMENT_OUT_OF_SCOPE } }); return
+  }
   try { res.json({ success: true, data: await (req.body.enrich === true ? generateDraft : prepareDraft)(question.trim(), token, req.user!.id, completionLevel) }) }
   catch (e) {
     if (e instanceof DraftError) { res.status(422).json({ success: false, error: { message: e.message } }); return }
@@ -161,6 +181,7 @@ router.post('/template-draft', requireAuth, requireRole('ADMIN'), aiLimiter, asy
   if (!isAiConfigured()) { res.status(503).json({ success: false, error: { message: 'AI 已停用' } }); return }
   const { question } = req.body
   if (typeof question !== 'string' || !question.trim() || question.length > 2000) { res.status(400).json({ success: false, error: { message: '請輸入 1–2000 字的範本需求' } }); return }
+  if (!(await isInScope(question.trim()))) { res.status(422).json({ success: false, error: { message: TEMPLATE_OUT_OF_SCOPE } }); return }
   res.json({ success: true, data: prepareTemplate(question.trim(), req.user!.id) })
 })
 router.post('/template-draft/enrich', requireAuth, requireRole('ADMIN'), aiLimiter, async (req: AuthRequest, res) => {

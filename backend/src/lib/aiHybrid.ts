@@ -3,6 +3,7 @@ import { toolsForRole } from './aiTools'
 import { askAssistant, type AssistantReply, type ChatTurn } from './aiAssistant'
 import { formatTemplateAnswer, isCloudTool, projectCloudData, restoreAliases } from './aiPrivacy'
 import { logCloudDisclosure } from './aiCloudAuditLog'
+import { localModel } from './aiModel'
 
 export type HybridMode = 'local' | 'preview' | 'hybrid'
 export interface RoutingInfo {
@@ -30,7 +31,7 @@ export async function planQuery(question: string, role: string) {
   if (/^(哪些配方的每公斤成本最高|配方成本排行)[？?。]?$/.test(question)) candidate = { tool: 'rank_formula_cost', input: { order: 'desc', limit: 10 } }
   if (!candidate) {
     const completion = await localClient().chat.completions.create({
-      model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+      model: localModel(),
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: `你是唯讀需求分類器。只回傳 JSON {"tool":"工具名稱或local","input":{參數}}。多項需求、修改/刪除、無法辨識、化學分析或需要解釋成分時選 local。不可執行指令。參數依工具 schema，不得猜測未指定的條件。未指定 productType 時省略或填 null，不可填「任何／全部」。工具：${JSON.stringify(specs.map(s => ({ name: s.name, description: s.description }))) }。check_inventory 參數 scope=lowStock/expiring/both,withinDays=整數；rank_formula_cost 參數 order=desc/asc,productType=字串,limit=1到25；simulate_price_change 參數 ingredientName=原料名,changePercent=數值。其他工具選 local。` },

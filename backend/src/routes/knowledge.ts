@@ -6,8 +6,12 @@ import { requireAuth, type AuthRequest } from '../middleware/auth'
 import { validateNumericParams } from '../lib/query'
 import { aiLimiter } from '../middleware/rateLimit'
 import {
-  UNTRUSTED_DATA_RULE, checkAnswer, dedupeWarnings, logWarnings, scanForInjection, wrapUntrusted, type SecurityWarning,
+  untrustedDataRule, checkAnswer, dedupeWarnings, logWarnings, scanForInjection, wrapUntrusted, type SecurityWarning,
 } from '../lib/aiInjectionGuard'
+import { isInScope, normalizeRefusal, scopeRule } from '../lib/aiScope'
+import { localModel } from '../lib/aiModel'
+
+const OUT_OF_SCOPE_REPLY = '這個問題不在實驗室知識庫的範圍內，請改問配方、原料、實驗或品質管理相關的問題。'
 
 const router = Router()
 validateNumericParams(router)
@@ -108,6 +112,16 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
     return
   }
 
+  if (process.env.AI_DISABLED !== 'yes') {
+    const previousQuestion = (Array.isArray(history) ? history : [])
+      .filter((turn: { role?: string; content?: unknown }) => turn?.role === 'user' && typeof turn.content === 'string')
+      .at(-1)?.content?.slice(0, 500)
+    if (!(await isInScope(String(question), previousQuestion))) {
+      res.json({ success: true, data: { answer: OUT_OF_SCOPE_REPLY, relatedArticles: [], securityWarnings: [], aiEnabled: true } })
+      return
+    }
+  }
+
   // 從混合中英文問題中提取關鍵字（bigram + ASCII word）
   function extractKeywords(text: string): string[] {
     const kw = new Set<string>()
@@ -190,8 +204,6 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
     return
   }
 
-  const systemPrompt = `你是實驗室資訊管理系統的AI助理，擅長配方管理、材料與化學品、品質管理、實驗紀錄等領域知識。你可以參考系統內的知識庫文章、過去的配方與實驗紀錄來回答問題（例如協助從過去資料中找出符合特定性能需求的配方）。請用繁體中文回答，語氣專業但易懂；若參考資料中找不到答案，請誠實告知，不要編造。${UNTRUSTED_DATA_RULE}`
-
   // 參考資料全是使用者可編輯的自由文字：逐筆用隨機標記包起來（資料與指令分離），並掃描可疑指令
   const dataWarnings: SecurityWarning[] = []
   const untrusted = (kind: string, title: string, body: string) => {
@@ -212,6 +224,12 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
       : '',
   ].filter(Boolean).join('\n\n')
 
+  const systemPrompt = `你是實驗室資訊管理系統的知識庫助理。
+
+${scopeRule(OUT_OF_SCOPE_REPLY)}
+
+回答方式：參考系統內的知識庫文章、過去的配方與實驗紀錄回答（例如協助從過去資料中找出符合特定性能需求的配方）。請用繁體中文回答，語氣專業但易懂；若參考資料中找不到答案，請誠實告知，不要編造。${untrustedDataRule(dataWarnings.length > 0)}`
+
   const priorTurns = (Array.isArray(history) ? history : [])
     .filter((turn: { role?: string; content?: unknown }) =>
       (turn?.role === 'user' || turn?.role === 'assistant') && typeof turn.content === 'string')
@@ -226,9 +244,11 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
     const completion = await new OpenAI({
       baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
       apiKey: 'ollama',
-      timeout: 30_000,
+      // CPU inference over article context routinely exceeds 30s; a retry restarts generation from scratch.
+      timeout: 180_000,
+      maxRetries: 0,
     }).chat.completions.create({
-      model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+      model: localModel(),
       max_tokens: 1500,
       messages: [
         { role: 'system', content: systemPrompt },
@@ -236,7 +256,7 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
         { role: 'user', content: contextText ? `${question}\n\n${contextText}` : question },
       ],
     })
-    answer = completion.choices[0]?.message?.content ?? '無回應'
+    answer = normalizeRefusal(completion.choices[0]?.message?.content ?? '無回應', OUT_OF_SCOPE_REPLY)
   } catch (e) {
     if (e instanceof OpenAI.APIConnectionTimeoutError) {
       res.status(504).json({ success: false, error: { code: 'AI_TIMEOUT', message: 'AI 服務逾時，請稍後再試' } })

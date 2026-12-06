@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import prisma from '../db/client'
 import { INPUT_TEXT_RULE, dedupeWarnings, logWarnings, scanForInjection } from './aiInjectionGuard'
+import { localModel } from './aiModel'
 
 export type CompletionLevel = 'faithful' | 'common'
 const text = z.string().max(2000)
@@ -171,7 +172,7 @@ export async function generateDraft(question: string, token: string | undefined,
     const shortText = { type: 'string', maxLength: 16 }
     const shortList = { type: 'array', items: shortText, maxItems: 1 }
     const completion = await new OpenAI({ baseURL: url.toString(), apiKey: 'ollama', timeout: 30000, maxRetries: 0 }).chat.completions.create({
-      model: process.env.OLLAMA_MODEL || 'qwen2.5:7b', temperature: 0, max_tokens: 256,
+      model: localModel(), temperature: 0, max_tokens: 256,
       response_format: { type: 'json_schema', json_schema: { name: 'draft_suggestions', strict: true, schema: {
         type: 'object', properties: { objective: shortText, equipment: shortList, measurements: shortList, checks: shortList, steps: shortList },
         required: ['objective', 'equipment', 'measurements', 'checks', 'steps'], additionalProperties: false,
@@ -213,7 +214,7 @@ export async function generateDraft(question: string, token: string | undefined,
   if (JSON.stringify({ previous: previous?.draft, descriptions: context, templates: modelTemplates }).length > 10000) throw new DraftError('草稿內容較長，請使用完整實驗表單編輯，或減少本次補全範圍')
   const client = new OpenAI({ baseURL: url.toString(), apiKey: 'ollama', timeout: 30000, maxRetries: 0 })
   const completion = await client.chat.completions.create({
-    model: process.env.OLLAMA_MODEL || 'qwen2.5:7b', temperature: 0, max_tokens: 1800,
+    model: localModel(), temperature: 0, max_tokens: 1800,
     response_format: { type: 'json_object' },
     messages: [{ role: 'system', content: `將使用者敘述整理為實驗草稿，用繁體中文。只回傳 JSON：{"title":"","templateKey":null,"experimentDate":null,"formulaCode":null,"notes":"","groups":[{"name":"","conditions":{},"steps":[],"repeats":1}],"suggestions":[],"plan":{"objective":"","equipment":[],"measurements":[],"checks":[]}}。
 範本：${JSON.stringify(modelTemplates)}

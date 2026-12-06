@@ -102,7 +102,7 @@ function FormulaRiskTab() {
     { title: '風險等級', dataIndex: 'riskLevel', key: 'riskLevel', width: 90,
       render: (v: RiskLevel) => <Tag color={RISK_COLOR[v]}>{RISK_LABEL[v]}</Tag> },
     { title: '風險類型', dataIndex: 'riskType', key: 'riskType', width: 120 },
-    { title: '風險描述', dataIndex: 'description', key: 'description', ellipsis: true },
+    { title: '風險描述', dataIndex: 'description', key: 'description' },
     { title: '評估人員', dataIndex: 'assessedBy', key: 'assessedBy', width: 100 },
     { title: '下次審查', dataIndex: 'nextReviewAt', key: 'nextReviewAt', width: 110,
       render: (v) => dayjs(v).format('YYYY-MM-DD') },
@@ -244,7 +244,7 @@ function IngredientRiskTab() {
     { title: '風險等級', dataIndex: 'riskLevel', key: 'riskLevel', width: 90,
       render: (v: RiskLevel) => <Tag color={RISK_COLOR[v]}>{RISK_LABEL[v]}</Tag> },
     { title: '風險類型', dataIndex: 'riskType', key: 'riskType', width: 120 },
-    { title: '危害說明', dataIndex: 'hazardDescription', key: 'hazardDescription', ellipsis: true },
+    { title: '危害說明', dataIndex: 'hazardDescription', key: 'hazardDescription' },
     { title: '評估人員', dataIndex: 'assessedBy', key: 'assessedBy', width: 100 },
     { title: '操作', key: 'action', width: 140,
       render: (_, row) => (

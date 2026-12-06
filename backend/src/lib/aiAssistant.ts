@@ -5,6 +5,8 @@ import { toolsForRole, type ToolSpec } from './aiTools'
 import {
   UNTRUSTED_DATA_RULE, checkAnswer, dedupeWarnings, logWarnings, scanData, wrapUntrustedData, type SecurityWarning,
 } from './aiInjectionGuard'
+import { normalizeRefusal, scopeRule } from './aiScope'
+import { localModel } from './aiModel'
 
 /**
  * AI 助理：讓使用者用自然語言查詢實驗室資料。
@@ -15,12 +17,12 @@ import {
  *
  * 查詢工具定義在 aiTools.ts，與模型供應商無關；本檔只負責串接模型。
  *
- * 模型由本機 Ollama 提供（相容 OpenAI API），預設 qwen2.5:7b，可用
+ * 模型由本機 Ollama 提供（相容 OpenAI API），預設 qwen2.5:7b-instruct（見 aiModel.ts），可用
  * OLLAMA_BASE_URL / OLLAMA_MODEL 覆寫。
  */
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1'
-const MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:7b'
+const MODEL = localModel()
 
 /** 單次對話最多讓模型呼叫幾輪工具，避免異常情況下無限循環 */
 const MAX_ITERATIONS = 8
@@ -63,7 +65,11 @@ export function isAiConfigured(): boolean {
   return process.env.AI_DISABLED !== 'yes'
 }
 
+export const OUT_OF_SCOPE_REPLY = '這個問題不在實驗室 AI 助理的服務範圍內，請改問配方、原料、庫存、實驗或品質管理相關的問題。'
+
 const SYSTEM_PROMPT = `你是實驗室資訊管理系統的 AI 助理，協助實驗室與業務人員查詢配方、原料、庫存與實驗資料。
+
+${scopeRule(OUT_OF_SCOPE_REPLY)}
 
 工作方式：
 - 回答前先用工具查詢實際資料，不要憑印象回答。使用者問的是他們自己系統裡的資料。
@@ -279,7 +285,7 @@ export async function askAssistant(opts: {
     }
   }
 
-  const finalAnswer = answer.trim() || '（沒有取得回覆內容，請重新提問）'
+  const finalAnswer = normalizeRefusal(answer.trim(), OUT_OF_SCOPE_REPLY) || '（沒有取得回覆內容，請重新提問）'
   const securityWarnings = dedupeWarnings([...dataWarnings, ...checkAnswer(finalAnswer, dataWarnings)])
   logWarnings('assistant', securityWarnings)
 

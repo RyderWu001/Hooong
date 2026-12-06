@@ -110,7 +110,7 @@ export interface TemplateReply {
   disclosed: string[]; cloudSummary: { topic: string; goals: string[] } | null
   securityWarnings?: SecurityWarning[]
 }
-export const prepareTemplateDraft = (question: string, signal: AbortSignal) => client.post<{ data: TemplateReply }>('/assistant/template-draft', { question }, { signal, timeout: 10000 }).then(r => r.data.data)
+export const prepareTemplateDraft = (question: string, signal: AbortSignal) => client.post<{ data: TemplateReply }>('/assistant/template-draft', { question }, { signal, timeout: 30000 }).then(r => r.data.data)
 export const enrichTemplateDraft = (token: string, signal: AbortSignal) => client.post<{ data: TemplateReply }>('/assistant/template-draft/enrich', { token }, { signal, timeout: 25000 }).then(r => r.data.data)
 export const saveTemplateDraft = (token: string, draft: TemplateDraft) => client.post<{ data: { id: number; name: string } }>('/assistant/template-draft/confirm', { token, draft, reviewed: true, confirmed: true }, { timeout: 20000 }).then(r => r.data.data)
 
