@@ -31,6 +31,7 @@ import chemicalEvaluationsRouter from './routes/chemicalEvaluations'
 import chemicalRequestsRouter from './routes/chemicalRequests'
 import formSignaturesRouter from './routes/formSignatures'
 import approvalChainsRouter from './routes/approvalChains'
+import { checkLocalModel } from './lib/aiModel'
 import qcDailyLogsRouter from './routes/qcDailyLogs'
 import productCounterPlansRouter from './routes/productCounterPlans'
 import chemPreparationsRouter from './routes/chemPreparations'
@@ -141,5 +142,7 @@ if (require.main === module) {
     await ensurePermissions().catch((e) => console.warn('⚠️  權限預設值初始化失敗:', e.message))
     await ensureBucket().catch((e) => console.warn('Storage bucket init:', e.message))
     console.log(`🚀 Server running at http://localhost:${PORT}`)
+    // 檢查本機 Ollama 的模型是否存在、是否與團隊約定的版本一致（只提醒，不擋啟動）
+    void checkLocalModel()
   })
 }

@@ -4,11 +4,12 @@ import { requireAuth, requireRole, type AuthRequest } from '../middleware/auth'
 import { aiLimiter } from '../middleware/rateLimit'
 import {
   askAssistant, describeTools, isAiConfigured,
-  AiNotConfiguredError, MAX_QUESTION_LENGTH,
+  AiNotConfiguredError, MAX_QUESTION_LENGTH, OUT_OF_SCOPE_REPLY,
   type ChatTurn,
 } from '../lib/aiAssistant'
 
 import { askHybrid, cloudReady } from '../lib/aiHybrid'
+import { isInScope } from '../lib/aiScope'
 
 import { requirePermission, hasPermission } from '../middleware/permission'
 import { generateDraft, prepareDraft, confirmDraft, DraftError } from '../lib/experimentDraft'
@@ -77,6 +78,18 @@ router.post('/ask', requireAuth, aiLimiter, async (req: AuthRequest, res) => {
         .filter((h) => (h?.role === 'user' || h?.role === 'assistant') && typeof h?.content === 'string')
         .map((h) => ({ role: h.role, content: h.content.slice(0, MAX_QUESTION_LENGTH) }))
     : []
+
+  const previousQuestion = cleanHistory.filter((h) => h.role === 'user').at(-1)?.content.slice(0, 500)
+  if (!(await isInScope(question.trim(), previousQuestion))) {
+    res.json({
+      success: true,
+      data: {
+        answer: OUT_OF_SCOPE_REPLY, toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 },
+        routing: { engine: 'local', reason: '問題不在服務範圍內，未查詢任何資料', disclosed: [] },
+      },
+    })
+    return
+  }
 
   try {
     const reply = await askHybrid({
