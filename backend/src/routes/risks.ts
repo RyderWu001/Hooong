@@ -7,8 +7,63 @@ import { validateNumericParams } from '../lib/query'
 const router = Router()
 validateNumericParams(router)
 
+// ── Alerts for one formula (shown while creating an experiment) ──
+const LEVEL_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
+const byLevel = (a: { riskLevel?: string; severity?: string }, b: { riskLevel?: string; severity?: string }) =>
+  (LEVEL_RANK[a.riskLevel ?? a.severity ?? ''] ?? 9) - (LEVEL_RANK[b.riskLevel ?? b.severity ?? ''] ?? 9)
+
+// Gated on experiments:view rather than risks:view: whoever runs the experiment must see its hazards.
+router.get('/formula-alerts/:id', requireAuth, requirePermission('experiments', 'view'), async (req, res) => {
+  const formulaId = Number(req.params.id)
+  const formula = await prisma.formula.findUnique({
+    where: { id: formulaId },
+    select: { code: true, name: true, ingredients: { select: { ingredientId: true } } },
+  })
+  if (!formula) {
+    res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: '找不到配方' } })
+    return
+  }
+  const ingredientIds = [...new Set(formula.ingredients.map((i) => i.ingredientId))]
+  const [formulaRisks, ingredientRisks, openEvents] = await Promise.all([
+    prisma.formulaRisk.findMany({
+      where: { formulaId },
+      select: { id: true, riskLevel: true, riskType: true, description: true, mitigation: true, nextReviewAt: true },
+    }),
+    prisma.ingredientRisk.findMany({
+      where: { ingredientId: { in: ingredientIds } },
+      select: {
+        id: true, riskLevel: true, riskType: true, hazardDescription: true, safeHandling: true, storageRequirements: true,
+        ingredient: { select: { name: true, code: true } },
+      },
+    }),
+    prisma.abnormalEvent.findMany({
+      where: {
+        status: { in: ['OPEN', 'INVESTIGATING'] },
+        OR: [{ relatedFormulaId: formulaId }, { relatedIngredientId: { in: ingredientIds } }],
+      },
+      select: {
+        id: true, eventCode: true, title: true, description: true, severity: true, status: true, occurredAt: true,
+        relatedIngredient: { select: { name: true } },
+      },
+    }),
+  ])
+  res.json({
+    success: true,
+    data: {
+      formula: { code: formula.code, name: formula.name },
+      formulaRisks: formulaRisks.sort(byLevel),
+      ingredientRisks: ingredientRisks
+        .map(({ ingredient, ...r }) => ({ ...r, ingredientName: ingredient.name, ingredientCode: ingredient.code }))
+        .sort(byLevel),
+      openEvents: openEvents
+        .map(({ relatedIngredient, ...e }) => ({ ...e, relatedIngredientName: relatedIngredient?.name ?? null }))
+        .sort(byLevel),
+    },
+  })
+})
+
 // ── Formula Risks ──────────────────────────────────────────────
-router.get('/formulas', requireAuth, requirePermission('risks', 'view'), async (req, res) => {
+router.get('/formulas',requireAuth, requirePermission('risks', 'view'), async (req, res) => {
   const { riskLevel } = req.query
   const where = riskLevel ? { riskLevel: riskLevel as string } : {}
   const data = await prisma.formulaRisk.findMany({

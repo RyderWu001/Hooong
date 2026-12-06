@@ -46,3 +46,19 @@ export const updateAbnormalEvent = (id: number, data: Partial<{
 export const deleteAbnormalEvent = (id: number) => client.delete(`/risks/events/${id}`)
 
 export const getRiskReport = () => client.get('/risks/report')
+
+export interface FormulaRiskAlerts {
+  formula: { code: string; name: string }
+  formulaRisks: { id: number; riskLevel: RiskLevel; riskType: string; description: string; mitigation: string; nextReviewAt: string }[]
+  ingredientRisks: {
+    id: number; riskLevel: RiskLevel; riskType: string; hazardDescription: string
+    safeHandling: string; storageRequirements: string; ingredientName: string; ingredientCode: string | null
+  }[]
+  openEvents: {
+    id: number; eventCode: string; title: string; description: string; severity: RiskLevel
+    status: AbnormalEventStatus; occurredAt: string; relatedIngredientName: string | null
+  }[]
+}
+
+export const getFormulaRiskAlerts = (formulaId: number) =>
+  client.get<{ success: boolean; data: FormulaRiskAlerts }>(`/risks/formula-alerts/${formulaId}`).then((r) => r.data.data)
