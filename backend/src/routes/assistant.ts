@@ -9,7 +9,7 @@ import {
 } from '../lib/aiAssistant'
 
 import { askHybrid, cloudReady } from '../lib/aiHybrid'
-import { isInScope } from '../lib/aiScope'
+import { isInScope, outOfScopePartNote, splitMixedQuestion } from '../lib/aiScope'
 
 const EXPERIMENT_OUT_OF_SCOPE = '這段描述看起來不是實驗需求，無法整理成實驗草稿。請描述要測試的產品、變因與流程，例如「比較三種溫度對洗髮精黏度的影響，各重複三次」。'
 const TEMPLATE_OUT_OF_SCOPE = '這段描述看起來不是實驗範本需求，無法產生範本。請描述要記錄的實驗主題與量測項目，例如「洗髮精黏度與泡沫比較」。'
@@ -20,9 +20,11 @@ import { generateDraft, prepareDraft, confirmDraft, DraftError } from '../lib/ex
 import { prepareTemplate, enrichTemplate, saveTemplate, supplementTemplate } from '../lib/templateDraft'
 
 import insightsRouter from './assistantInsights'
+import cloudGeneralRouter from './assistantCloud'
 
 const router = Router()
 router.use(insightsRouter)
+router.use(cloudGeneralRouter)
 
 /**
  * GET /assistant/status — 前端用來判斷是否顯示 AI 功能，以及有哪些工具可用
@@ -39,6 +41,7 @@ router.get('/status', requireAuth, async (req: AuthRequest, res) => {
       cloudReady: cloudReady(),
       cloudHost: cloudReady() ? new URL(process.env.AI_CLOUD_BASE_URL!).hostname : null,
       hybridAllowed: req.user!.role === 'ADMIN',
+      generalCloudAllowed: req.user!.role === 'ADMIN',
       tools: enabled ? await describeTools(req.user!.role) : [],
     },
   })
@@ -93,16 +96,18 @@ router.post('/ask', requireAuth, aiLimiter, async (req: AuthRequest, res) => {
     })
     return
   }
+  const split = await splitMixedQuestion(question.trim())
 
   try {
     const reply = await askHybrid({
-      question: question.trim(),
+      question: split?.keep ?? question.trim(),
       history: cleanHistory,
       mode: mode as 'local' | 'preview' | 'hybrid',
       role: req.user!.role,
       userId: req.user!.id,
       userEmail: req.user!.email,
     })
+    if (split && reply.answer !== OUT_OF_SCOPE_REPLY) reply.answer = `${reply.answer}\n\n${outOfScopePartNote(split.dropped)}`
     res.json({ success: true, data: reply })
   } catch (e) {
     if (e instanceof AiNotConfiguredError) {
@@ -190,7 +195,7 @@ router.post('/template-draft/enrich', requireAuth, requireRole('ADMIN'), aiLimit
   const controller = new AbortController()
   const abort = () => { if (!res.writableEnded) controller.abort() }
   res.on('close', abort)
-  try { const data = await enrichTemplate(req.body.token, req.user!.id, controller.signal); if (!res.destroyed) res.json({ success: true, data }) }
+  try { const data = await enrichTemplate(req.body.token, req.user!.id, controller.signal, { email: req.user!.email, role: req.user!.role }); if (!res.destroyed) res.json({ success: true, data }) }
   catch (e) { if (e instanceof DraftError) { res.status(422).json({ success: false, error: { message: e.message } }); return } throw e }
   finally { res.off('close', abort) }
 })

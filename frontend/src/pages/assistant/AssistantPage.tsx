@@ -17,6 +17,7 @@ import InjectionWarning from '../../components/InjectionWarning'
 import styles from './AssistantPage.module.css'
 import TemplateAssistantPanel from './TemplateAssistantPanel'
 import ExperimentInsightsPanel from './ExperimentInsightsPanel'
+import CloudGeneralPanel from './CloudGeneralPanel'
 
 const { Text, Paragraph } = Typography
 const { TextArea } = Input
@@ -37,7 +38,7 @@ export default function AssistantPage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [mode, setMode] = useState<AssistantMode>('local')
-  const [task, setTask] = useState<'query' | 'experiment' | 'template' | 'history' | 'analysis'>('query')
+  const [task, setTask] = useState<'query' | 'experiment' | 'template' | 'history' | 'analysis' | 'cloud'>('query')
   const [completionLevel, setCompletionLevel] = useState<'faithful' | 'common'>('common')
   const [reviewedSuggestions, setReviewedSuggestions] = useState(false)
   const [draft, setDraft] = useState<ExperimentDraftReply | null>(null)
@@ -140,6 +141,7 @@ export default function AssistantPage() {
               { value: 'analysis', label: '結果摘要與比較', disabled: !status?.insightsAllowed },
               { value: 'template', label: '快速建立實驗範本', disabled: !status?.templateAllowed },
               { value: 'experiment', label: '建立實驗與補全', disabled: !status?.draftAllowed },
+              { value: 'cloud', label: '通用知識與翻譯（雲端）', disabled: !status?.generalCloudAllowed },
             ]} />
           {task === 'experiment' && <Select aria-label="實驗補全方式" value={completionLevel} disabled={loading} style={{ width: 195 }}
             onChange={setCompletionLevel} options={[
@@ -153,12 +155,13 @@ export default function AssistantPage() {
               { value: 'hybrid', label: '自動分流（本地＋雲端）', disabled: !status?.hybridAllowed },
             ]} /></>}
           {task === 'template' && <Tag color="purple">自動選擇本地／雲端</Tag>}
+          {task === 'cloud' && <Tag color="purple">雲端・需預覽確認</Tag>}
         </Space>
         <div style={{ marginTop: 8 }}>
-          <Text type="secondary">{task === 'history' || task === 'analysis' ? '查詢、比對與計算在本機執行；本機 AI 可協助挑選結果重點。原始資料不送至雲端。' : task === 'template' ? '先產生可編輯基本範本，再補充量測條件與步驟；雲端僅接收通用主題與目標。確認後才儲存。' : task === 'experiment' ? '先依描述整理基本草稿；需要更多設計建議時，可另選本機 AI 補全。請核對實際設備、材料與條件，確認後才會儲存。' : mode === 'local' ? '問題與查詢結果由本機模型處理。' : mode === 'preview' ? '庫存、成本排行、漲跌價試算這類問題會直接由程式算出答案，不呼叫任何模型，也不會傳送到任何地方；其他問題顯示遮蔽後摘要供確認，一樣不會傳送。' : `庫存、成本排行、漲跌價試算這類問題會直接由程式算出答案，不呼叫任何模型，也不會傳送到任何地方；其他問題才會視設定傳送遮蔽後摘要至 ${status?.cloudHost}，或退回本地模型處理。`}</Text>
+          <Text type="secondary">{task === 'history' || task === 'analysis' ? '查詢、比對與計算在本機執行；本機 AI 可協助挑選結果重點。原始資料不送至雲端。' : task === 'cloud' ? '詢問與公司資料無關的通用知識，或翻譯短文字。先在本機檢查並預覽，確認後才會送到雲端。' : task === 'template' ? '先產生可編輯基本範本，再補充量測條件與步驟；雲端僅接收通用主題與目標。確認後才儲存。' : task === 'experiment' ? '先依描述整理基本草稿；需要更多設計建議時，可另選本機 AI 補全。請核對實際設備、材料與條件，確認後才會儲存。' : mode === 'local' ? '問題與查詢結果由本機模型處理。' : mode === 'preview' ? '庫存、成本排行、漲跌價試算這類問題會直接由程式算出答案，不呼叫任何模型，也不會傳送到任何地方；其他問題顯示遮蔽後摘要供確認，一樣不會傳送。' : `庫存、成本排行、漲跌價試算這類問題會直接由程式算出答案，不呼叫任何模型，也不會傳送到任何地方；其他問題才會視設定傳送遮蔽後摘要至 ${status?.cloudHost}，或退回本地模型處理。`}</Text>
         </div>
       </div>
-      {task === 'history' || task === 'analysis' ? <ExperimentInsightsPanel key={task} task={task} /> : task === 'template' ? <TemplateAssistantPanel /> : <>
+      {task === 'history' || task === 'analysis' ? <ExperimentInsightsPanel key={task} task={task} /> : task === 'template' ? <TemplateAssistantPanel /> : task === 'cloud' ? <CloudGeneralPanel status={status} /> : <>
       <div className={styles.thread}>
         {messages.length === 0 ? (
           <div className={styles.intro}>

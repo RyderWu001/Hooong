@@ -15,6 +15,7 @@ vi.mock('../db/client', () => ({
   },
 }))
 vi.mock('../lib/aiHybrid', () => ({ cloudReady: m.ready }))
+vi.mock('../lib/aiCloudAuditLog', () => ({ logCloudDisclosure: vi.fn() }))
 
 import { analyzeResults, emphasizeResults, type EvidenceExperiment } from '../lib/experimentInsights'
 import { draftSchema, generateDraft } from '../lib/experimentDraft'

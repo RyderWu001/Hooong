@@ -42,8 +42,28 @@ export interface AssistantStatus {
   cloudReady?: boolean
   cloudHost?: string | null
   hybridAllowed?: boolean
+  generalCloudAllowed?: boolean
   tools: { name: string; description: string }[]
 }
+
+// ── 雲端 AI 第一層：通用知識與翻譯（僅管理員）─────────────────────
+export type CloudCategory = 'design' | 'method' | 'regulation' | 'translate_vi' | 'translate_zh'
+export interface CloudScreenReason { code: string; message: string; term?: string }
+export type CloudPreview =
+  | { allowed: false; reasons: CloudScreenReason[] }
+  | {
+    allowed: true; token: string; category: CloudCategory; categoryLabel: string; text: string
+    payload: { category: string; text: string }; disclosed: string[]; cloudReady: boolean; cloudHost: string | null
+  }
+export interface CloudAnswer { answer: string; category: CloudCategory; categoryLabel: string; host: string }
+
+/** 本機檢查並產生預覽；這一步不會呼叫雲端 */
+export const previewCloudGeneral = (category: CloudCategory, text: string) =>
+  client.post<{ data: CloudPreview }>('/assistant/cloud-general/preview', { category, text }).then(r => r.data.data)
+
+/** 使用者確認預覽後才送出 */
+export const sendCloudGeneral = (token: string) =>
+  client.post<{ data: CloudAnswer }>('/assistant/cloud-general/send', { token }, { timeout: 45000 }).then(r => r.data.data)
 
 export const getAssistantStatus = () =>
   client.get<{ success: boolean; data: AssistantStatus }>('/assistant/status')

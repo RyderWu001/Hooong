@@ -8,7 +8,7 @@ import { aiLimiter } from '../middleware/rateLimit'
 import {
   untrustedDataRule, checkAnswer, dedupeWarnings, logWarnings, scanForInjection, wrapUntrusted, type SecurityWarning,
 } from '../lib/aiInjectionGuard'
-import { isInScope, normalizeRefusal, scopeRule } from '../lib/aiScope'
+import { isInScope, normalizeRefusal, outOfScopePartNote, scopeRule, splitMixedQuestion } from '../lib/aiScope'
 import { localModel } from '../lib/aiModel'
 
 const OUT_OF_SCOPE_REPLY = '這個問題不在實驗室知識庫的範圍內，請改問配方、原料、實驗或品質管理相關的問題。'
@@ -121,6 +121,8 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
       return
     }
   }
+  const split = process.env.AI_DISABLED !== 'yes' ? await splitMixedQuestion(String(question)) : null
+  const effectiveQuestion = split?.keep ?? String(question)
 
   // 從混合中英文問題中提取關鍵字（bigram + ASCII word）
   function extractKeywords(text: string): string[] {
@@ -136,7 +138,7 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
     return [...kw].filter((k) => k.length >= 2)
   }
 
-  const keywords = extractKeywords(question)
+  const keywords = extractKeywords(effectiveQuestion)
   const [articles, formulas, experiments] = await Promise.all([
     prisma.knowledgeArticle.findMany({
       where: keywords.length > 0 ? {
@@ -253,7 +255,7 @@ ${scopeRule(OUT_OF_SCOPE_REPLY)}
       messages: [
         { role: 'system', content: systemPrompt },
         ...priorTurns,
-        { role: 'user', content: contextText ? `${question}\n\n${contextText}` : question },
+        { role: 'user', content: contextText ? `${effectiveQuestion}\n\n${contextText}` : effectiveQuestion },
       ],
     })
     answer = normalizeRefusal(completion.choices[0]?.message?.content ?? '無回應', OUT_OF_SCOPE_REPLY)
@@ -275,6 +277,7 @@ ${scopeRule(OUT_OF_SCOPE_REPLY)}
 
   const securityWarnings = dedupeWarnings([...dataWarnings, ...checkAnswer(answer, dataWarnings)])
   logWarnings('knowledge-chat', securityWarnings)
+  if (split && answer !== OUT_OF_SCOPE_REPLY) answer = `${answer}\n\n${outOfScopePartNote(split.dropped)}`
 
   res.json({
     success: true,

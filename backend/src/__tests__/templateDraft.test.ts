@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-const m = vi.hoisted(() => ({ completion: vi.fn(), create: vi.fn(), ready: vi.fn() }))
+const m = vi.hoisted(() => ({ completion: vi.fn(), create: vi.fn(), ready: vi.fn(), audit: vi.fn() }))
 vi.mock('openai', () => ({ default: class { chat = { completions: { create: m.completion } } } }))
 vi.mock('../db/client', () => ({ default: { experimentTemplate: { create: m.create } } }))
 vi.mock('../lib/aiHybrid', () => ({ cloudReady: m.ready }))
+vi.mock('../lib/aiCloudAuditLog', () => ({ logCloudDisclosure: m.audit }))
 import { templatePlan, starterTemplate, prepareTemplate, enrichTemplate, readTemplateDraft, saveTemplate, supplementTemplate } from '../lib/templateDraft'
 beforeEach(() => {
   vi.resetAllMocks(); vi.unstubAllEnvs()
@@ -29,6 +30,28 @@ it('cloud receives only allowlisted semantic summary and uses no database', asyn
   expect(r.engine).toBe('cloud'); const call = m.completion.mock.calls[0][0]
   expect(call.messages[1].content).toBe(JSON.stringify({ topic: 'shampoo', goals: ['viscosity'] })); expect(call.store).toBe(false)
   expect(m.create).not.toHaveBeenCalled()
+})
+it('cloud enrichment writes an audit record with the whitelisted payload only; local and rules paths write none', async () => {
+  const actor = { email: 'admin@test.com', role: 'ADMIN' }
+  await enrichTemplate(prepareTemplate('客戶ABC洗髮精黏度XYZ5%', 1).token, 1, undefined, actor)
+  expect(m.audit).toHaveBeenCalledTimes(1)
+  const entry = m.audit.mock.calls[0][0]
+  expect(entry).toMatchObject({ userId: 1, userEmail: 'admin@test.com', role: 'ADMIN', tool: 'template_enrich', outcome: 'sent', payload: { topic: 'shampoo', goals: ['viscosity'] } })
+  expect(JSON.stringify(entry)).not.toMatch(/ABC|XYZ|5%/)   // 使用者的原始描述不會出現在稽核內容
+
+  m.audit.mockClear()
+  await enrichTemplate(prepareTemplate('保密洗髮精ABC', 1).token, 1, undefined, actor)   // 本機路徑
+  m.ready.mockReturnValue(false)
+  await enrichTemplate(prepareTemplate('洗髮精', 1).token, 1, undefined, actor)          // 規則路徑
+  expect(m.audit).not.toHaveBeenCalled()
+})
+it('cloud failure is audited as failed and still falls back to the starter template', async () => {
+  m.completion.mockRejectedValue(Error('provider secret detail'))
+  const r = await enrichTemplate(prepareTemplate('洗髮精', 1).token, 1, undefined, { email: 'a@test.com', role: 'ADMIN' })
+  expect(r.engine).toBe('rules')
+  expect(m.audit).toHaveBeenCalledTimes(1)
+  expect(m.audit.mock.calls[0][0]).toMatchObject({ outcome: 'failed', tool: 'template_enrich' })
+  expect(JSON.stringify(m.audit.mock.calls[0][0])).not.toContain('secret detail')
 })
 it('local receives original text only at loopback', async () => {
   await enrichTemplate(prepareTemplate('保密洗髮精ABC', 1).token, 1)
