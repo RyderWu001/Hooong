@@ -65,7 +65,7 @@ export function formatTemplateAnswer(tool: CloudTool, raw: unknown, input?: unkn
     const parts: string[] = []
     if (lowStock.length) parts.push(`目前有 ${lowStock.length} 項原料低於安全庫存：` +
       lowStock.map(v => { const r = obj(v); return `${r.name}（${r.code}）缺口 ${number(r.shortfall)} ${rawUnit(r.unit)}` }).join('；'))
-    if (expiring.length) parts.push(`另有 ${expiring.length} 批原料即將到期或已過期：` +
+    if (expiring.length) parts.push(`${lowStock.length ? '另有' : '目前有'} ${expiring.length} 批原料即將到期或已過期：` +
       expiring.map(v => {
         const r = obj(v); const days = number(r.daysLeft)
         const when = days != null && days < 0 ? `已過期 ${-days} 天` : `${days} 天後到期`
@@ -76,10 +76,15 @@ export function formatTemplateAnswer(tool: CloudTool, raw: unknown, input?: unkn
 
   if (tool === 'rank_formula_cost') {
     const formulas = list(root.formulas)
-    if (!formulas.length) return typeof root.message === 'string' ? root.message : '沒有符合條件的配方。'
+    if (!formulas.length) {
+      if ((number(root.unpricedCount) ?? 0) > 0) return `符合條件的 ${number(root.unpricedCount)} 個配方都沒有設定原料單價，無法計算成本排行。`
+      return typeof root.message === 'string' ? root.message : '沒有符合條件的配方。'
+    }
     const order = obj(input).order === 'asc' ? 'asc' : 'desc'
     const label = order === 'asc' ? '由低到高' : '由高到低'
-    return `每公斤成本排行（${label}）：` + formulas.map((v, i) => { const f = obj(v); return `第 ${i + 1} 名 ${f.name}（${f.code}）${decimal(f.costPerKg)} 元/kg` }).join('；') + '。'
+    const unpriced = number(root.unpricedCount) ?? 0
+    return `每公斤成本排行（${label}）：` + formulas.map((v, i) => { const f = obj(v); return `第 ${i + 1} 名 ${f.name}（${f.code}）${decimal(f.costPerKg)} 元/kg` }).join('；') + '。' +
+      (unpriced > 0 ? `\n另有 ${unpriced} 個配方的原料未設定單價，無法計算成本，未列入排行。` : '')
   }
 
   // simulate_price_change

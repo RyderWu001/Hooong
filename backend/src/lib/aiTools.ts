@@ -330,13 +330,15 @@ const rankFormulaCost: ToolSpec = {
         (cost.get(it.formulaId) ?? 0) + (it.ratio / 100) * (it.ingredient.unitPrice ?? 0))
     }
 
-    const ranked = formulas
-      .map((f) => ({ ...f, costPerKg: num(cost.get(f.id) ?? 0) }))
+    // 成本為 0 代表原料都沒有單價、成本未知；排進「最便宜」會誤導，所以排除並回報數量
+    const withCost = formulas.map((f) => ({ ...f, costPerKg: num(cost.get(f.id) ?? 0) }))
+    const ranked = withCost
+      .filter((f) => (f.costPerKg ?? 0) > 0)
       .sort((a, b) => (i.order === 'asc'
         ? (a.costPerKg ?? 0) - (b.costPerKg ?? 0)
         : (b.costPerKg ?? 0) - (a.costPerKg ?? 0)))
 
-    return { currency: 'TWD', formulas: ranked.slice(0, i.limit ?? 10) }
+    return { currency: 'TWD', formulas: ranked.slice(0, i.limit ?? 10), unpricedCount: withCost.length - ranked.length }
   },
 }
 

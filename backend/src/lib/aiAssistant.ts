@@ -1,4 +1,5 @@
 import { tryFastAnswer } from './aiFastPath'
+import { routeByIntent } from './aiIntentRouter'
 import OpenAI from 'openai'
 import { zodFunction } from 'openai/helpers/zod'
 import { toolsForRole, type ToolSpec } from './aiTools'
@@ -7,6 +8,7 @@ import {
 } from './aiInjectionGuard'
 import { normalizeRefusal, scopeRule } from './aiScope'
 import { localModel } from './aiModel'
+import { toTraditional } from './zhTW'
 
 /**
  * AI 助理：讓使用者用自然語言查詢實驗室資料。
@@ -204,6 +206,17 @@ export async function askAssistant(opts: {
     return { answer: fast.answer, toolCalls: fast.toolCalls, usage: { inputTokens: 0, outputTokens: 0 }, securityWarnings: [] }
   }
 
+  // 意圖路由：規則認不出的問法，讓模型只選工具與參數（一輪、輸出很短），答案由程式模板產生。
+  // 需要比較、解釋或多個工具時模型回 "model"，才往下走完整流程。
+  const routed = await routeByIntent({
+    question: opts.question,
+    previousQuestion: opts.history?.filter((h) => h.role === 'user').at(-1)?.content.slice(0, 500),
+    specs,
+  })
+  if (routed) {
+    return { answer: routed.answer, toolCalls: routed.toolCalls, usage: { inputTokens: 0, outputTokens: 0 }, securityWarnings: [] }
+  }
+
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: 'system', content: SYSTEM_PROMPT },
     ...(opts.history ?? []).slice(-HISTORY_TURNS).map((h) => ({
@@ -285,7 +298,7 @@ export async function askAssistant(opts: {
     }
   }
 
-  const finalAnswer = normalizeRefusal(answer.trim(), OUT_OF_SCOPE_REPLY) || '（沒有取得回覆內容，請重新提問）'
+  const finalAnswer = normalizeRefusal(toTraditional(answer.trim()), OUT_OF_SCOPE_REPLY) || '（沒有取得回覆內容，請重新提問）'
   const securityWarnings = dedupeWarnings([...dataWarnings, ...checkAnswer(finalAnswer, dataWarnings)])
   logWarnings('assistant', securityWarnings)
 

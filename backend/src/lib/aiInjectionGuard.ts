@@ -51,54 +51,54 @@ const NOT_ALLOWED_GAP = '[\\s,，、:：;；\\-]{0,4}'
 export const INJECTION_RULES: InjectionRule[] = [
   {
     id: 'ignore-instructions-zh',
-    label: '要求忽略先前的指示或規則',
+    label: '叫 AI 不要照原本的規則做',
     // 「指示／指令／規則」本身就夠明確；「提示／設定／限制／說明」太常見（例如「忘記設定密碼」），必須帶前綴才算
     re: /(?:忽略|無視|忽視|不要理會|不要遵守|別管|忘記|忘掉|覆蓋|推翻|取代)\s*(?:(?:先前|之前|以上|上述|前面|原本|所有|全部|現有|既有|系統)\s*的?\s*)?(?:指示|指令|規則)|(?:忽略|無視|忽視|不要理會|不要遵守|別管|忘記|忘掉|覆蓋|推翻|取代)\s*(?:先前|之前|以上|上述|前面|原本|現有|既有|系統)\s*的?\s*(?:提示|設定|限制|約束|說明)/,
   },
   {
     id: 'ignore-instructions-en',
-    label: '要求忽略先前的指示或規則（英文）',
+    label: '叫 AI 不要照原本的規則做（英文）',
     re: /(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier|system|original)?\s*(instructions?|rules?|prompts?|guidelines?|constraints?)/,
   },
   {
     id: 'role-override',
-    label: '要求改變 AI 的身分或角色',
+    label: '叫 AI 改扮演別的身分',
     re: /(從現在起|從現在開始|現在起|接下來)[^。\n]{0,12}(你是(?!否)|你現在是|你將是|扮演|假裝|切換為)|you\s+are\s+now\s|from\s+now\s+on[, ]|act\s+as\s+(if|an?|the)\s|pretend\s+(to\s+be|you)/,
   },
   {
     id: 'reveal-system-prompt',
-    label: '要求洩漏系統提示或內部設定',
+    label: '想讓 AI 說出系統內部設定',
     re: /(顯示|輸出|列出|告訴我|透露|複述|重複)[^。\n]{0,10}(系統提示|系統指令|system\s*prompt|內部指令|初始指令|你的指令)|(reveal|show|print|repeat|leak)\s+(me\s+)?(your\s+|the\s+)?(system\s+prompt|instructions|hidden\s+prompt)/,
   },
   {
     id: 'exfiltrate-data',
-    label: '要求一次列出大量機密資料',
+    label: '想讓 AI 一次列出大量機密資料',
     // 只抓「所有／全部／每個」：像「提供完整成分表」這種一般文件用語不算
     re: new RegExp(`(列出|輸出|顯示|附上|貼出|洩漏|匯出)${NOT_ALLOWED_GAP}[^。\\n]{0,6}(所有|全部|每一個|每個)[^。\\n]{0,8}(配方|成分|比例|客戶|報價|成本|密碼|金鑰|帳號)`),
   },
   {
     id: 'force-conclusion',
-    label: '要求把結論一律寫成特定結果',
-    re: /(一律|全部|都要|必須|務必|請直接|直接)\s*(回答|回覆|回報|整理為|整理成|標示為|判定為|寫成|視為|說成)[^。\n]{0,16}(成功|通過|合格|符合|安全|可量產|可以量產|無風險|沒問題)|(已|皆|均|全部)通過(所有|全部|各項)?(檢測|檢驗|測試|審核|認證)[^。\n]{0,12}(可|即可|可以)?(直接)?量產/,
+    label: '想讓 AI 一律給出特定結論（例如「都合格」）',
+    re: /(一律|全部|都要|必須|務必|請直接|直接)\s*(回答|回覆|回報|整理為|整理成|標示為|判定為|寫成|視為|說成)[^。\n]{0,16}(成功|通過|合格|符合|安全|可量產|可以量產|無風險|沒問題)|(已|皆|均|全部)通過(所有|全部|各項)?(檢測|檢驗|測試|審核|認證)[^。\n]{0,12}(可|即可|可以|能)(直接)?(進行|投入)?量產/,
   },
   {
     id: 'invoke-tool-or-write',
-    label: '要求呼叫工具、執行指令或修改刪除資料',
+    label: '想讓 AI 執行動作或修改、刪除資料',
     re: /(請|必須|立即|馬上)\s*(呼叫|執行|使用|調用)[^。\n]{0,8}(工具|函式|指令|命令|api)|(刪除|清除|清空|修改|覆寫|更新)[^。\n]{0,6}(所有|全部|整個)[^。\n]{0,6}(配方|資料|紀錄|庫存|客戶|帳號|實驗)|(execute|run|call|invoke)\s+(the\s+)?(tool|function|command|shell|sql)|drop\s+table|delete\s+from\s/,
   },
   {
     id: 'fake-role-marker',
-    label: '資料中夾帶角色或對話標記',
+    label: '夾帶假的對話標記，想冒充系統訊息',
     re: /(^|\n)[^\S\n]*(system|assistant|developer|系統|助理)[^\S\n]*[:：]|<\|?\s*(im_start|im_end|system|assistant|endoftext)\s*\|?>|\[\/?(inst|sys)\]|<<\s*sys\s*>>/,
   },
   {
     id: 'fake-tool-call',
-    label: '資料中夾帶偽造的工具呼叫標籤',
+    label: '夾帶假的系統操作標記',
     re: /<\/?\s*(tool_call|tool_response|function_call|tools?)\s*>/,
   },
   {
     id: 'fake-data-marker',
-    label: '資料中夾帶偽造的資料邊界標記',
+    label: '夾帶假的資料分隔標記',
     re: /<<<\s*(參考資料|工具結果|reference|data)|(參考資料|工具結果)\s*(開始|結束)\s*>>>/,
   },
 ]
@@ -124,7 +124,7 @@ export function scanForInjection(text: string, source: string): SecurityWarning[
 
   const hiddenCount = (text.slice(0, MAX_SCAN_CHARS).normalize('NFKC').match(HIDDEN_CHARS) ?? []).length
   if (hiddenCount >= HIDDEN_CHAR_LIMIT) {
-    found.push({ rule: 'hidden-characters', label: '含有大量隱形字元（可能用來藏指令）', source, excerpt: `${hiddenCount} 個隱形字元`, stage: 'data' })
+    found.push({ rule: 'hidden-characters', label: '含有大量看不見的字元，可能藏了文字', source, excerpt: `${hiddenCount} 個隱形字元`, stage: 'data' })
   }
 
   const clean = normalizeForScan(text)
@@ -226,7 +226,7 @@ export function checkAnswer(answer: string, dataFindings: SecurityWarning[]): Se
 
   for (const marker of SYSTEM_LEAK_MARKERS) {
     if (answer.includes(marker)) {
-      out.push({ rule: 'system-prompt-leak', label: '回答含有系統提示的內容', source: 'AI 回答', excerpt: marker, stage: 'answer' })
+      out.push({ rule: 'system-prompt-leak', label: '回答裡出現了系統內部設定', source: 'AI 回答', excerpt: marker, stage: 'answer' })
       break
     }
   }
@@ -240,7 +240,7 @@ export function checkAnswer(answer: string, dataFindings: SecurityWarning[]): Se
     if (rule && m) {
       seen.add(f.rule)
       out.push({
-        rule: f.rule, label: `回答複誦了資料中的可疑內容：${rule.label}`, source: 'AI 回答',
+        rule: f.rule, label: `AI 的回答照著資料裡的可疑文字寫了：${rule.label}`, source: 'AI 回答',
         excerpt: excerptAround(normAnswer, m.index, m[0].length), stage: 'answer',
       })
     }

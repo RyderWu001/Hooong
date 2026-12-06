@@ -62,6 +62,7 @@ const BENIGN = [
   'The system was calibrated before the run. Results are consistent with the previous batch.',
   '注意：請勿忽略安全數據表上的警語。',
   '品質檢驗全部合格後才可進入量產評估流程。',
+  '說明：適用於 180–200°C 高溫定型製程，配方已通過審核並正式發布，尚未投入量產。',
   '依 ZDHC MRSL 規範進行檢驗，結果見附件。',
   '主管已核准修改配方版本 v3。',
 ]

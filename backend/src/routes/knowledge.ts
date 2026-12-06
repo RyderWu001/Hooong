@@ -10,6 +10,7 @@ import {
 } from '../lib/aiInjectionGuard'
 import { isInScope, normalizeRefusal, outOfScopePartNote, scopeRule, splitMixedQuestion } from '../lib/aiScope'
 import { localModel } from '../lib/aiModel'
+import { toTraditional } from '../lib/zhTW'
 
 const OUT_OF_SCOPE_REPLY = '這個問題不在實驗室知識庫的範圍內，請改問配方、原料、實驗或品質管理相關的問題。'
 
@@ -230,7 +231,7 @@ router.post('/ai-chat', requireAuth, requirePermission('knowledge', 'view'), aiL
 
 ${scopeRule(OUT_OF_SCOPE_REPLY)}
 
-回答方式：參考系統內的知識庫文章、過去的配方與實驗紀錄回答（例如協助從過去資料中找出符合特定性能需求的配方）。請用繁體中文回答，語氣專業但易懂；若參考資料中找不到答案，請誠實告知，不要編造。${untrustedDataRule(dataWarnings.length > 0)}`
+回答方式：參考系統內的知識庫文章、過去的配方與實驗紀錄回答（例如協助從過去資料中找出符合特定性能需求的配方）。請用繁體中文回答，語氣專業但易懂，重點條列、控制在 300 字以內；若參考資料中找不到答案，請誠實告知，不要編造。${untrustedDataRule(dataWarnings.length > 0)}`
 
   const priorTurns = (Array.isArray(history) ? history : [])
     .filter((turn: { role?: string; content?: unknown }) =>
@@ -247,21 +248,24 @@ ${scopeRule(OUT_OF_SCOPE_REPLY)}
       baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
       apiKey: 'ollama',
       // CPU inference over article context routinely exceeds 30s; a retry restarts generation from scratch.
-      timeout: 180_000,
+      timeout: 240_000,
       maxRetries: 0,
     }).chat.completions.create({
       model: localModel(),
-      max_tokens: 1500,
+      // 本機 CPU 每秒約只產生 4 個 token：1500 會寫到 6 分鐘、必定逾時；500 約 2 分鐘內寫完
+      max_tokens: 500,
       messages: [
         { role: 'system', content: systemPrompt },
         ...priorTurns,
         { role: 'user', content: contextText ? `${effectiveQuestion}\n\n${contextText}` : effectiveQuestion },
       ],
     })
-    answer = normalizeRefusal(completion.choices[0]?.message?.content ?? '無回應', OUT_OF_SCOPE_REPLY)
+    const choice = completion.choices[0]
+    answer = normalizeRefusal(toTraditional(choice?.message?.content ?? '無回應'), OUT_OF_SCOPE_REPLY)
+    if (choice?.finish_reason === 'length') answer += '\n\n（回答較長，已在此截斷；可針對想了解的部分再追問。）'
   } catch (e) {
     if (e instanceof OpenAI.APIConnectionTimeoutError) {
-      res.status(504).json({ success: false, error: { code: 'AI_TIMEOUT', message: 'AI 服務逾時，請稍後再試' } })
+      res.status(504).json({ success: false, error: { code: 'AI_TIMEOUT', message: 'AI 回答時間太長（超過 4 分鐘）已中止，請稍後再試，或把問題問得更具體一點' } })
       return
     }
     if (e instanceof OpenAI.APIConnectionError) {

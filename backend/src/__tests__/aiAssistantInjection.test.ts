@@ -12,6 +12,8 @@ vi.mock('../lib/aiTools', () => ({
     name: 'search_formulas', description: 'test', inputSchema: z.object({}), run: m.run,
   }],
 }))
+// 這裡測的是完整模型流程；意圖路由固定交回完整流程，才不會吃掉預先排好的模型回覆
+vi.mock('../lib/aiIntentRouter', () => ({ routeByIntent: async () => null }))
 
 import { askAssistant } from '../lib/aiAssistant'
 

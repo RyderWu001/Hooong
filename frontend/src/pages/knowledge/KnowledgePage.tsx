@@ -132,8 +132,10 @@ export default function KnowledgePage() {
       const answer = res.data.data.answer as string
       const securityWarnings = (res.data.data.securityWarnings ?? []) as SecurityWarning[]
       setChatHistory((h) => [...h, { role: 'assistant', content: answer, securityWarnings }])
-    } catch {
-      setChatHistory((h) => [...h, { role: 'assistant', content: '⚠️ 發生錯誤，請稍後再試。' }])
+    } catch (e) {
+      // 顯示後端給的原因（例如 AI 逾時、AI 服務連線失敗、請求太頻繁），使用者才知道該等一下還是換個問法
+      const reason = (e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message
+      setChatHistory((h) => [...h, { role: 'assistant', content: `⚠️ ${reason ?? '發生錯誤，請稍後再試'}。` }])
     } finally {
       setChatLoading(false)
       setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100)

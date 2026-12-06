@@ -28,8 +28,8 @@ const STATUS_LABEL: Record<string, string> = {
   SUCCESS: '成功', FAILED: '失敗', OBSERVING: '觀察中', NEEDS_ADJUST: '需調整',
 }
 
-const FORMULA_STATUS: Record<string, string> = {
-  DRAFT: '草稿', REVIEWING: '審核中', PUBLISHED: '已發布', FROZEN: '已凍結', INACTIVE: '已停用',
+export const FORMULA_STATUS: Record<string, string> = {
+  DRAFT: '草稿', REVIEWING: '審核中', PUBLISHED: '已發布', FROZEN: '已凍結', INACTIVE: '已停用', ACTIVE: '啟用', ARCHIVED: '已封存',
 }
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -64,7 +64,7 @@ function formatConditions(c: unknown): string {
     .join('、')
 }
 
-function formatExperiments(rows: any[], detail: boolean): string {
+export function formatExperiments(rows: any[], detail: boolean): string {
   return rows.map((r) => {
     const head = `**${r.code}**｜${r.formula ?? '未綁定配方'}｜${r.category ?? '未分類'}｜${r.date}` +
       (r.client ? `｜客戶：${r.client}` : '') +
@@ -88,7 +88,7 @@ function formatExperiments(rows: any[], detail: boolean): string {
 const bucketText = (rows: any[], labels: Record<string, string> = {}) =>
   rows.map((b) => `${labels[b.name] ?? b.name} ${b.count}`).join('、')
 
-function formatCount(entity: 'experiments' | 'formulas' | 'samples', r: any): string {
+export function formatCount(entity: 'experiments' | 'formulas' | 'samples', r: any): string {
   const noun = { experiments: ['實驗', '筆'], formulas: ['配方', '個'], samples: ['樣品', '件'] }[entity]
   const f = Object.entries(r.filters ?? {}).filter(([, v]) => v != null).map(([k, v]) => (k === 'resultStatus' ? (STATUS_LABEL[v as string] ?? (v === 'NONE' ? '尚無結果' : v)) : k === 'status' ? (FORMULA_STATUS[v as string] ?? v) : v))
   const lines = [`${f.length ? `符合「${f.join('、')}」的${noun[0]}共` : `目前${noun[0]}共有`} **${r.total}** ${noun[1]}。`]
@@ -108,7 +108,7 @@ function formatCount(entity: 'experiments' | 'formulas' | 'samples', r: any): st
   return lines.join('\n')
 }
 
-function formatFormulas(rows: any[]): string {
+export function formatFormulas(rows: any[]): string {
   return rows.map((r) =>
     `- **${r.code}** ${r.name}｜${r.productType ?? '未分類'}｜${FORMULA_STATUS[r.status] ?? r.status ?? '—'}｜${r.ingredientCount} 項成分`
   ).join('\n')
@@ -120,8 +120,6 @@ export async function tryFastAnswer(opts: {
   specs: ToolSpec[]
 }): Promise<FastAnswer | null> {
   const q = opts.question.trim()
-  // 多輪對話可能有代名詞，交給模型；太長的問題也不是單純查詢
-  if (opts.history?.length || q.length > 60 || COMPLEX.test(q)) return null
 
   const spec = (name: string) => opts.specs.find((s) => s.name === name)
   const run = async (name: string, input: Record<string, unknown>) => {
@@ -132,18 +130,64 @@ export async function tryFastAnswer(opts: {
     try { return await s.run(parsed.data) } catch { return null }
   }
 
-  // 1) 固定句型：庫存不足、成本排行（結構化數字，本來就有程式模板）
+  // 1) 固定句型：庫存不足、成本排行（結構化數字，本來就有程式模板）。
+  //    整句完全比對、不可能有代名詞，所以排在 COMPLEX 檢查之前：「成本」是 COMPLEX 字詞，放後面會被擋掉。
   if (/^(目前)?(哪些)?原料庫存不足[？?。]?$/.test(q)) {
     const input = { scope: 'lowStock' }
     const raw = await run('check_inventory', input)
     const text = raw == null ? null : formatTemplateAnswer('check_inventory', raw, input)
     return text ? { answer: text, toolCalls: [{ name: 'check_inventory', input }] } : null
   }
-  if (/^(哪些配方的每公斤成本最高|配方成本排行)[？?。]?$/.test(q)) {
-    const input = { order: 'desc', limit: 10 }
+  // 成本排行：不限固定寫法（「成本排行，由高到低」「給我成本最低的前 5 名」）。
+  // 拿掉排行相關的字後若還有剩（例如指定產品類型、問原因），就交給模型，避免答非所問。
+  const costRankLeftover = q
+    .replace(/(請|幫我|給我|麻煩|列出|顯示|查詢|查|看|一下|目前|配方|每公斤|的|成本|排行|排名|排序|最高|最低|最貴|最便宜|由?高到低|由?低到高|前\s*\d{1,2}\s*(名|個|筆|項)?|哪些|哪個|是|有|呢|嗎|那|[，,。、？?！!\s])/g, '')
+  if (/成本/.test(q) && /(排行|排名|排序|最高|最低|最貴|最便宜|高到低|低到高)/.test(q) && q.length <= 40 && costRankLeftover === '') {
+    const limitMatch = q.match(/前\s*(\d{1,2})/)
+    const input = {
+      order: /(最低|最便宜|低到高)/.test(q) ? 'asc' : 'desc',
+      limit: Math.min(Math.max(limitMatch ? Number(limitMatch[1]) : 10, 1), 25),
+    }
     const raw = await run('rank_formula_cost', input)
     const text = raw == null ? null : formatTemplateAnswer('rank_formula_cost', raw, input)
     return text ? { answer: text, toolCalls: [{ name: 'rank_formula_cost', input }] } : null
+  }
+  // 「LAS-96 漲價 20%，哪些配方受影響最大？」：原料與百分比都寫明，試算本身是純計算（「影響」雖是 COMPLEX 字詞也可直接算）
+  const price = !opts.history?.length && q.length <= 60
+    ? q.match(/^(.{1,30}?)\s*(調漲|漲價|調降|降價|跌價|漲|跌|降)\s*(\d+(?:\.\d+)?)\s*[%％]/)
+    : null
+  if (price) {
+    const input = { ingredientName: price[1].trim(), changePercent: (/降|跌/.test(price[2]) ? -1 : 1) * Number(price[3]) }
+    const raw = await run('simulate_price_change', input)
+    const text = raw == null ? null : formatTemplateAnswer('simulate_price_change', raw, input)
+    if (text) return { answer: text, toolCalls: [{ name: 'simulate_price_change', input }] }
+  }
+
+  // 多輪對話可能有代名詞，交給模型；太長的問題也不是單純查詢
+  if (opts.history?.length || q.length > 60 || COMPLEX.test(q)) return null
+
+  // 「有哪些批號快到期了？」→ 效期查詢
+  if (/(快到期|即將到期|快過期|快要過期|已過期|過期|效期)/.test(q)) {
+    const input = { scope: 'expiring', withinDays: 30 }
+    const raw = await run('check_inventory', input)
+    const text = raw == null ? null : formatTemplateAnswer('check_inventory', raw, input)
+    if (text) return { answer: text, toolCalls: [{ name: 'check_inventory', input }] }
+  }
+
+  // 「蛋白酶用在哪些配方裡？」「哪些配方用了蛋白酶？」→ 原料用途
+  const usedIn = q.match(/^(.{1,30}?)(?:被)?(?:用在|用於|使用在)哪些配方/) ?? q.match(/^哪些配方(?:有)?(?:用到|用了|使用|含有|含)(.{1,30}?)[？?。]?$/)
+  if (usedIn) {
+    const input = { ingredientName: usedIn[1].trim() }
+    const raw = await run('where_ingredient_used', input) as any
+    if (raw?.error) return { answer: `${raw.error}，請確認原料名稱或代號。`, toolCalls: [{ name: 'where_ingredient_used', input }] }
+    if (raw?.ingredient) {
+      const rows = (raw.usages ?? []) as any[]
+      const answer = rows.length
+        ? `${raw.ingredient.name}（${raw.ingredient.code ?? '無代號'}）用在 ${raw.usedInFormulaCount} 個配方：\n` +
+          rows.map((u) => `- ${u.formulaCode} ${u.formulaName}（${FORMULA_STATUS[u.status] ?? u.status}）比例 ${u.ratio}%`).join('\n')
+        : `${raw.ingredient.name}（${raw.ingredient.code ?? '無代號'}）目前沒有被任何配方使用。`
+      return { answer, toolCalls: [{ name: 'where_ingredient_used', input }] }
+    }
   }
 
   // 2) 某個實驗編號 → 條件、步驟、結果
@@ -162,7 +206,8 @@ export async function tryFastAnswer(opts: {
 
   // 3) 某個配方代號
   const fMatch = q.match(FORMULA_CODE)
-  if (fMatch && spec('search_formulas')) {
+  // 問配方「用了哪些原料」要的是成分明細，不是配方摘要，交給意圖路由改用配方明細工具
+  if (fMatch && spec('search_formulas') && !/(原料|成分|配比|材料|組成|用了|用到)/.test(q)) {
     const code = fMatch[1]
     const input = { keyword: code, limit: 5 }
     const rows = (await run('search_formulas', input)) as any[] | null

@@ -76,6 +76,9 @@ export function outOfScopePartNote(dropped: string): string {
  */
 export async function splitMixedQuestion(question: string): Promise<{ keep: string; dropped: string } | null> {
   if (!MULTI_PART.test(question)) return null
+  // 每一段都有系統字詞或單號時，不可能有無關的部分，不必花時間問模型
+  const clauses = question.split(/[，,；;。？?！!]|另外|順便|還有|然後|以及|並且|同時/).map((c) => c.trim()).filter(Boolean)
+  if (clauses.every((c) => DOMAIN_TERMS.test(c) || RECORD_CODE.test(c))) return null
   try {
     const completion = await new OpenAI({
       baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
